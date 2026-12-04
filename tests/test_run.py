@@ -1,0 +1,430 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Sitrell Tech LLC
+
+"""`bench-bridge run`: Read from Bench, against a stand-in Timegrapher and server.
+
+What these hold:
+
+  * run asks the server for work, saying how its bench is set to listen, and does
+    the one request it is handed: it records, reads the report and posts the
+    reading under the REQUEST'S key and ids, so the server finishes that request;
+  * a request is a position from the bridge's own list and a number of seconds
+    inside its own bounds, checked again here. Anything else in a request never
+    reaches Timegrapher's command line, and a request the bridge cannot do is
+    reported and nothing is run;
+  * while Timegrapher listens the server is told so every couple of seconds, and
+    a check staff cancelled is stopped: nothing is posted and the take is removed;
+  * when the reading cannot be taken the server is told why with a short code;
+  * a reading is never lost: with the server away it is kept, and run sends it by
+    itself when the server answers again;
+  * one bridge at a time: a second run, and a read, refuse while one is running;
+  * the token is never printed or logged.
+"""
+
+import json
+import unittest
+from pathlib import Path
+
+import support
+from bench_bridge import __version__, cli, lock, outbox, timegrapher
+
+
+class RunCase(unittest.TestCase):
+    def setUp(self):
+        self.server = support.FakeServer()
+        self.addCleanup(self.server.close)
+        self.bench = support.Bench()
+        self.bench.__enter__()
+        self.addCleanup(self.bench.__exit__, None, None, None)
+        self.bench.setup(self.server)
+        self.server.requests.clear()
+
+    def run_for(self, polls=1, *extra):
+        return self.bench.run("run", "--polls", str(polls), *extra)
+
+    def posted(self):
+        return list(self.server.readings.values())
+
+    def records(self):
+        return [argv for argv in self.bench.timegrapher_runs() if argv[:1] == ["record"]]
+
+
+class TestPickingUpARequest(RunCase):
+    def test_with_nothing_waiting_it_asks_and_does_nothing_else(self):
+        code, text = self.run_for(3)
+        self.assertEqual(code, 0, text)
+        self.assertIn("'Main bench' is ready for Read from Bench (80 seconds, DU).", text)
+        self.assertEqual(self.server.claims, [{"position": "DU", "seconds": 80}] * 3)
+        self.assertEqual(self.bench.pauses, [2.0, 2.0, 2.0])      # the server's own pace
+        self.assertEqual((self.posted(), self.records(), self.server.failed), ([], [], []))
+
+    def test_a_request_is_recorded_and_posted_under_its_own_key_and_ids(self):
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for(2)
+        self.assertEqual(code, 0, text)
+        self.assertIn("TST-3001, watch 1: Omega Seamaster. Listening for 80 seconds (DU).", text)
+        self.assertIn("Reading: ", text)
+        self.assertIn("Stored.", text)
+        [reading] = self.posted()
+        self.assertEqual(reading["reading_key"], support.REQUEST_KEY)
+        self.assertEqual((reading["work_order_id"], reading["watch_item_id"]),
+                         (support.ORDER["id"], support.WATCHES[0]["id"]))
+        self.assertEqual((reading["position"], reading["seconds"], reading["watch_heard"]),
+                         ("DU", 80, True))
+        self.assertTrue(reading["rate_corrected"])                # the report on the folder
+        self.assertEqual(outbox.waiting(), [])
+        self.assertEqual(self.server.failed, [])
+        # After a request it asks again at once: no wait between the two claims.
+        self.assertEqual(len(self.server.claims), 2)
+        self.assertEqual(self.bench.pauses, [2.0])
+
+    def test_the_bench_listens_the_way_the_server_answered(self):
+        # Today the server answers with the bench's own settings. A later server may
+        # name the position itself; the bridge already does what the answer says.
+        self.server.queue.append(support.a_request(position="CR", seconds=60))
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertIn("Listening for 60 seconds (CR).", text)
+        [record] = self.records()
+        self.assertEqual(record[2:7], ["--position", "CR", "--seconds", "60", "--json"])
+        self.assertEqual((self.posted()[0]["position"], self.posted()[0]["seconds"]), ("CR", 60))
+
+    def test_nothing_but_a_position_and_a_number_reaches_the_command_line(self):
+        self.server.queue.append(support.a_request(
+            command="calc.exe", args=["--evil"], folder="C:/Windows",
+            watch={"number": 1, "brand": "Omega & calc.exe", "model": "--file x"}))
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        [record] = self.records()
+        self.assertEqual(record[0], "record")
+        self.assertTrue(Path(record[1]).is_relative_to(self.bench.data / "takes"))
+        # The position, the length, and the live file inside the take's own folder
+        # (the bridge names it; the request has no say in it).
+        self.assertEqual(record[2:], ["--position", "DU", "--seconds", "80", "--json",
+                                      "--live", str(Path(record[1]) / "live.json")])
+        everything = json.dumps(self.bench.timegrapher_runs())
+        for word in ("calc.exe", "--evil", "C:/Windows", "--file"):
+            self.assertNotIn(word, everything)
+
+    def test_a_request_the_bridge_cannot_do_is_reported_and_nothing_is_run(self):
+        bad = [
+            support.a_request(position="XX"),
+            support.a_request(position="DU; calc.exe"),
+            support.a_request(seconds=5000),
+            support.a_request(seconds="80"),
+            support.a_request(seconds=True),
+            support.a_request(reading_key="a key with spaces"),
+            support.a_request(reading_key="../../outside"),
+            support.a_request(work_order_id="not an id"),
+            # 0.4.0: a lift angle outside Timegrapher's range, or not a number.
+            support.a_request(lift_deg=5),
+            support.a_request(lift_deg=95),
+            support.a_request(lift_deg="53"),
+            support.a_request(lift_deg=True),
+            support.a_request(lift_deg=[53]),
+            support.a_request(lift_deg=float("nan")),
+        ]
+        self.server.queue.extend(bad)
+        code, text = self.run_for(len(bad))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count("this bridge cannot do"), len(bad))
+        self.assertEqual(self.server.failed, [(support.REQUEST_ID, "bad_request")] * len(bad))
+        self.assertEqual((self.records(), self.posted(), self.bench.takes()), ([], [], []))
+
+    def test_the_lift_angle_asked_for_reaches_timegrapher_and_the_reading(self):
+        # 0.4.0: the lift angle staff entered rides the request. Timegrapher computes
+        # the amplitude with it, and the reading says the default was not used.
+        self.server.queue.append(support.a_request(lift_deg=53.0))
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertIn("Listening for 80 seconds (DU, lift angle 53 deg).", text)
+        [record] = self.records()
+        self.assertEqual(record[-2:], ["--lift", "53"])
+        [reading] = self.posted()
+        self.assertEqual((reading["lift_deg"], reading["lift_default"]), (53.0, False))
+        self.assertNotIn("lift_unknown", reading["caveats"])
+        self.assertNotIn("lift angle default", text)
+
+    def test_with_no_lift_angle_timegrapher_uses_its_default_and_says_so(self):
+        self.server.queue.append(support.a_request(lift_deg=None))
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertIn("Listening for 80 seconds (DU).", text)
+        [record] = self.records()
+        self.assertNotIn("--lift", record)
+        [reading] = self.posted()
+        self.assertEqual((reading["lift_deg"], reading["lift_default"]), (52.0, True))
+        self.assertIn("lift angle default", text)
+
+    def test_a_server_that_takes_no_requests_is_said_so(self):
+        self.server.takes_requests = False
+        code, text = self.run_for()
+        self.assertEqual(code, 1, text)
+        self.assertIn("does not take Read from Bench requests yet", text)
+        self.assertEqual(self.server.claims, [])
+
+    def test_the_wrong_copy_is_refused_before_it_asks_for_work(self):
+        self.server.instance = "another-copy"
+        code, text = self.run_for()
+        self.assertEqual(code, 1, text)
+        self.assertIn("Nothing was sent.", text)
+        self.assertEqual(self.server.paths(), [("GET", "/api/health")])
+
+
+class TestWhileItListens(RunCase):
+    def setUp(self):
+        super().setUp()
+        timegrapher.WATCH_EVERY_S = 0.2
+
+    def test_the_server_is_told_the_bench_is_still_listening(self):
+        self.bench.scenario("slow", slow_s=1.2)
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertGreaterEqual(len(self.server.progress), 2)
+        self.assertEqual(set(self.server.progress), {support.REQUEST_ID})
+        self.assertEqual(len(self.posted()), 1)
+        for method, path, headers, _body in self.server.requests:
+            if path.startswith("/api/v1/bench/"):
+                self.assertEqual(headers.get("Authorization"), f"Bearer {support.TOKEN}")
+                self.assertEqual(headers.get("X-Bench-Bridge-Version"), __version__)
+
+    def test_a_cancel_stops_the_recorder_and_nothing_is_posted(self):
+        self.bench.scenario("slow", slow_s=30)
+        self.server.cancel_after = 2
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for(2)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Cancelled from the shop's server. Nothing was read.", text)
+        self.assertEqual(len(self.server.progress), 2)            # it stopped at the cancel
+        self.assertEqual((self.posted(), outbox.waiting(), self.server.failed), ([], [], []))
+        self.assertEqual(self.bench.takes(), [])                  # the take is gone
+        self.assertEqual(len(self.server.claims), 2)              # and it went on asking
+
+    def test_a_server_that_stops_answering_does_not_stop_the_take(self):
+        # The beat is best effort: with the server away mid-check the bench keeps
+        # listening, and the reading is posted (or kept) at the end.
+        self.bench.scenario("slow", slow_s=1.0)
+        self.server.queue.append(support.a_request())
+        original = cli.backoffice.Client.progress
+
+        def away(_self, _rid, _live=None):
+            raise cli.backoffice.Unreachable("The server could not be reached (test).")
+
+        cli.backoffice.Client.progress = away
+        self.addCleanup(setattr, cli.backoffice.Client, "progress", original)
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.posted()), 1)
+
+
+class TestWhenTheReadingCannotBeTaken(RunCase):
+    def reason_for(self, scenario):
+        self.bench.scenario(scenario)
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)                           # run itself carries on
+        self.assertEqual(self.posted(), [])
+        [(rid, reason)] = self.server.failed
+        self.assertEqual(rid, support.REQUEST_ID)
+        return reason, text
+
+    def test_timegrapher_stopping_with_an_error_is_reported(self):
+        reason, text = self.reason_for("fail")
+        self.assertEqual(reason, "timegrapher_failed")
+        self.assertIn("Timegrapher stopped with an error", text)
+
+    def test_output_that_is_not_a_document_is_reported(self):
+        self.assertEqual(self.reason_for("garbage")[0], "timegrapher_failed")
+
+    def test_a_report_with_no_reading_is_reported(self):
+        reason, text = self.reason_for("left_out")
+        self.assertEqual(reason, "no_reading")
+        self.assertIn("Timegrapher gave no reading", text)
+
+    def test_a_timegrapher_that_cannot_be_started_is_reported(self):
+        import os
+        os.environ["BENCH_BRIDGE_TIMEGRAPHER_CMD"] = json.dumps(
+            [str(self.bench.root / "no-such-folder" / "timegrapher.exe")])
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.server.failed, [(support.REQUEST_ID, "timegrapher_missing")])
+
+    def test_no_regular_beat_is_a_reading_not_a_failure(self):
+        # Timegrapher heard no watch: that is a result the dialog shows, with no figures.
+        self.bench.scenario("no_beat")
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        [reading] = self.posted()
+        self.assertFalse(reading["watch_heard"])
+        self.assertNotIn("rate_s_per_day", {k for k, v in reading.items() if v is not None})
+        self.assertEqual(self.server.failed, [])
+
+    def test_a_reading_the_server_refuses_is_set_aside_and_the_request_failed(self):
+        self.server.status_for_post = 409
+        self.server.detail_for_post = "That check was cancelled."
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertIn("The server did not accept the reading: That check was cancelled.", text)
+        self.assertEqual(outbox.waiting(), [])
+        self.assertTrue((self.bench.data / "refused" / f"{support.REQUEST_KEY}.json").is_file())
+        self.assertEqual(self.server.failed, [(support.REQUEST_ID, "reading_refused")])
+
+
+class TestNothingIsLost(RunCase):
+    def test_a_reading_taken_while_the_server_is_away_is_sent_when_it_is_back(self):
+        self.server.status_for_post = 503
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertIn("The reading is kept and will be sent when the server answers again.", text)
+        self.assertEqual([key for key, _ in outbox.waiting()], [support.REQUEST_KEY])
+        self.assertEqual(self.server.failed, [])          # kept is not failed: the result will come
+        # The server is back. The next run sends it before it asks for work.
+        self.server.status_for_post = None
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertIn("Sending the reading of ", text)
+        self.assertIn("Stored.", text)
+        self.assertEqual(list(self.server.readings), [support.REQUEST_KEY])
+        self.assertEqual(outbox.waiting(), [])
+
+    def test_trouble_is_said_once_and_run_carries_on(self):
+        self.server.status_for_claim = [503, 503]
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for(3)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count("Still trying."), 1)
+        self.assertEqual(text.count("Connected again."), 1)
+        self.assertEqual(self.bench.pauses[:2], [30.0, 30.0])
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_a_switched_off_server_is_waited_for(self):
+        self.server.status_for_claim = [404]
+        code, text = self.run_for(2)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count("Still trying."), 1)
+
+    def test_started_before_the_server_answers_it_waits_and_then_carries_on(self):
+        # `run` starts at sign-in, when the bench computer may not be online yet.
+        self.server.status_for_hello = [503, 503]
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for(3)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count("Still trying."), 1)
+        self.assertIn("Connected.", text)
+        self.assertIn("is ready for Read from Bench", text)
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.bench.pauses[:2], [30.0, 30.0])
+
+    def test_a_server_that_cannot_be_reached_at_all_is_waited_for(self):
+        from bench_bridge import config
+        settings = config.load_settings()
+        settings.server = "http://127.0.0.1:9"            # nothing listens there
+        config.save_settings(settings)
+        code, text = self.run_for(3)
+        self.assertEqual(code, 1, text)                   # only because the test bounds the wait
+        self.assertEqual(text.count("Still trying."), 1)
+        self.assertIn("could not be reached", text)
+        self.assertEqual(self.bench.pauses, [5.0, 10.0])  # it backs off
+
+    def test_a_token_refused_at_the_start_stops_at_once(self):
+        self.server.status_for_hello = [401]
+        code, text = self.run_for(5)
+        self.assertEqual(code, 1, text)
+        self.assertIn("The server refused the bench token.", text)
+        self.assertEqual(self.bench.pauses, [])
+
+    def test_a_revoked_token_stops_run_with_what_to_do(self):
+        self.server.status_for_claim = [401]
+        code, text = self.run_for(5)
+        self.assertEqual(code, 1, text)
+        self.assertIn("The server refused the bench token.", text)
+        self.assertEqual(len(self.server.claims), 1)
+
+    def test_the_servers_pace_is_kept_inside_bounds(self):
+        self.assertEqual(cli._poll_wait({"poll_after_s": 5}), 5.0)
+        self.assertEqual(cli._poll_wait({"poll_after_s": 0}), cli.MIN_POLL_S)
+        self.assertEqual(cli._poll_wait({"poll_after_s": 99999}), cli.MAX_POLL_S)
+        for junk in ({}, {"poll_after_s": "soon"}, {"poll_after_s": True}, {"poll_after_s": None}, None):
+            self.assertEqual(cli._poll_wait(junk, 2.0), 2.0)
+
+
+class TestOneBridgeAtATime(RunCase):
+    def test_a_second_run_and_a_read_refuse_while_one_is_running(self):
+        with lock.held():
+            code, text = self.run_for()
+            self.assertEqual(code, 2, text)
+            self.assertIn("already running on this computer", text)
+            self.assertEqual(self.server.claims, [])
+            code, text = self.bench.run("read", "3001", "1")
+            self.assertEqual(code, 2, text)
+            self.assertIn("already running on this computer", text)
+            self.assertEqual((self.records(), self.posted()), ([], []))
+        # The lock is let go: both work again.
+        code, text = self.bench.run("read", "3001", "1")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.run_for()[0], 0)
+
+    def test_the_lock_is_let_go_however_the_block_ends(self):
+        with self.assertRaises(RuntimeError):
+            with lock.held():
+                raise RuntimeError("boom")
+        with lock.held():
+            with self.assertRaises(lock.Busy):
+                with lock.held():
+                    pass
+
+
+class TestTheTokenStaysOut(RunCase):
+    def test_run_never_prints_or_logs_the_token(self):
+        self.bench.scenario("fail")
+        self.server.queue.append(support.a_request())
+        self.server.queue.append(support.a_request(position="XX"))
+        _code, text = self.run_for(3)
+        self.assertNotIn(support.TOKEN, text)
+        self.assertNotIn(support.TOKEN, self.bench.log_text())
+        self.assertIn("request " + support.REQUEST_ID, self.bench.log_text())
+
+
+class TestAutostart(RunCase):
+    def setUp(self):
+        super().setUp()
+        import os
+        self.startup = self.bench.root / "Startup"
+        os.environ["BENCH_BRIDGE_STARTUP_DIR"] = str(self.startup)
+
+    def test_on_writes_one_file_that_starts_run_minimized_and_off_removes_it(self):
+        code, text = self.bench.run("autostart", "status")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Starts at sign-in: no", text)
+        code, text = self.bench.run("autostart", "on")
+        self.assertEqual(code, 0, text)
+        target = self.startup / "bench-bridge.cmd"
+        self.assertEqual([p.name for p in self.startup.iterdir()], ["bench-bridge.cmd"])
+        raw = target.read_bytes()
+        launcher = support.REPO / "bench-bridge.cmd"
+        self.assertEqual(raw.decode("utf-8").split("\r\n")[2],
+                         f'start "Bench bridge" /min "{launcher}" run')
+        self.assertTrue(raw.endswith(b" run\r\n") and b"\n" not in raw.replace(b"\r\n", b""))
+        self.assertNotIn(support.TOKEN.encode(), raw)
+        self.assertIn("Starts at sign-in: yes", self.bench.run("autostart", "status")[1])
+        code, text = self.bench.run("autostart", "off")
+        self.assertEqual(code, 0, text)
+        self.assertFalse(target.exists())
+        self.assertIn("was not set to start", self.bench.run("autostart", "off")[1])
+
+    def test_on_needs_the_bench_to_be_set_up_first(self):
+        from bench_bridge import config
+        config.settings_path().unlink()
+        code, text = self.bench.run("autostart", "on")
+        self.assertEqual(code, 1, text)
+        self.assertIn("not set up yet", text)
+        self.assertFalse(self.startup.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
