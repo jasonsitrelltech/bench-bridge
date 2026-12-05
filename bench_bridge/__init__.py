@@ -42,7 +42,9 @@ What it does:
     this bench, and fails any this computer has no record of and was never
     handed.
   * A result's figures the server would not keep are left out, never moved to a
-    bound, and a result refused all the same is reported as such.
+    bound, and a result refused all the same is reported as such, and kept on
+    this computer until a person deletes it. The running figures of the live
+    view and of a test's summary are held to the same bounds.
 
 It contains no Timegrapher code. Timegrapher is a separate program by another
 developer; the bridge starts it and reads its documented output.
@@ -54,7 +56,7 @@ later. `bench-bridge --version` prints the copyright line and the licence's
 short notice under the version.
 """
 
-__version__ = "0.9.2"
+__version__ = "0.9.3"
 
 # What `bench-bridge --version` prints under the version (0.9.2): the copyright line and
 # the short notice the GNU General Public License suggests for a program run in a
