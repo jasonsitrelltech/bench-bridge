@@ -2055,6 +2055,18 @@ class TestTheServersAnswers(PowerReserveCase):
         self.assertEqual(self.states()[support.RUN_ID].state, "posted")
         self.assertEqual(self.server.result_calls, 4)
 
+    def test_a_result_met_by_a_hosts_own_page_is_posted_later(self):
+        # 0.9.3: a 404 page with none of the server's words (a host whose server is down or
+        # being restored) gave a finished test's result up for good, and the test failed.
+        os.environ["FAKE_TG_PR_S"] = "1"
+        self.server.host_pages.append((f"/api/v1/bench/runs/{support.RUN_ID}/result", 404))
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        self.assertEqual(self.server.host_pages, [])                  # it was met
+        self.assertEqual(self.server.failed, [])
+        self.assertEqual(self.states()[support.RUN_ID].state, "posted")
+
     def test_a_recorder_ended_by_a_failure_this_computers_check_began_is_said(self):
         os.environ["FAKE_TG_PR_S"] = "30"
         self.server.queue.append(support.a_run())

@@ -130,9 +130,13 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
 - **Cancel:** when staff cancel a request the bridge stops listening within a couple of
   seconds and nothing is stored.
 - **If the server cannot be reached** the bridge says so once and keeps trying. A reading
-  taken meanwhile is kept and sent by itself when the server answers again.
-- **If the bench's token is revoked** the bridge stops and says so: add the bench again in
-  the back office and run setup.
+  taken meanwhile is kept and sent by itself when the server answers again. The same holds
+  for a redirect, and for a 404 page that is not the server's own (its host's, while the
+  server is down or being restored): neither says anything about the reading.
+- **If the bench's token is revoked** the bridge says so, asks again for about ten minutes
+  (a server whose database is being restored refuses the token for a moment too), and then
+  stops; refused when `run` starts, it stops at once. Add the bench again in the back office
+  and run setup.
 
 A request tells the bridge which watch the reading is for and nothing else that matters: the
 position and the length are this bench's own settings, and the bridge checks every request

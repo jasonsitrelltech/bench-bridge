@@ -54,6 +54,7 @@ POLL_S, MIN_POLL_S, MAX_POLL_S = 2.0, 1.0, 60.0
 TROUBLE_WAIT_S = (5.0, 10.0, 30.0)
 RESEND_EVERY_S = 60.0
 RECONCILE_RETRY_S = 60.0                # 0.8.6: a hello that did not answer is asked again this long after
+REFUSED_TOKEN_TRIES = 20                # 0.9.3: a token refused while `run` runs: asked this often, 30 s apart
 HANDED_FILE = "handed.json"              # 0.8.7: the tests handed to this computer, in the settings folder
 HANDED_KEEP_S = 30 * 86400.0            # longer than any test is open (80 hours and 12 more)
 HELD_FAILS_FILE = "unsent_fails.json"   # 0.8.6: failures the server was not told of yet, in the data folder
@@ -137,10 +138,23 @@ def _check_copy(client: backoffice.Client, settings: config.Settings) -> None:
                    "address has changed.")
 
 
+def _not_the_servers_refusal(error: backoffice.ServerError) -> bool:
+    """A 404 that says nothing about what was sent (0.9.3): the bench switch off, which the
+    server says with a plain "Not Found", or a page with none of the server's words at
+    all, as a host serves while the server behind it is down, being restored or moving.
+    The server's own refusals carry its words ("No open work order has that number.").
+    Before, only the plain "Not Found" was waited out: a host's own 404 page set a reading
+    aside for good, gave up a finished test's result, and stopped `run` at its start."""
+    return error.status == 404 and (error.detail is None or error.words() == "Not Found")
+
+
 def _explain(error: backoffice.ServerError) -> str:
     if error.status == 401:
         return ("The server refused the bench token. It may have been revoked in the back "
                 "office. Add this bench again there and run setup.")
+    if error.status == 404 and error.detail is None:
+        return ("The server's address answered with a page that is not the server's own (404): "
+                "the server may be down, being restored or moving.")
     if error.status == 404 and error.words() == "Not Found":
         return "The bench bridge is switched off on the shop's server."
     if error.status == 429:
@@ -162,8 +176,7 @@ def _post(client: backoffice.Client, payload: dict, *, kept: str = "") -> int:
         return EXIT_KEPT
     except backoffice.ServerError as exc:
         words = _explain(exc)
-        switched_off = exc.status == 404 and exc.words() == "Not Found"
-        if exc.status in (401, 403, 429) or exc.status >= 500 or switched_off:
+        if _temporary(exc):                  # 0.9.3: a redirect too, and a host's own 404 page
             log.warning("post %s: held, status %s", key, exc.status)
             say(words)
             say(kept)
@@ -491,12 +504,13 @@ def _fail(client: backoffice.Client, request_id: str, reason: str) -> None:
 
 def _temporary(exc: backoffice.ServerError) -> bool:
     """Whether a refusal says nothing for good (0.8.7): a refused token, a rate limit, a
-    server in trouble, a redirect, or the bench switch off (404 Not Found), as _post has
-    held a reading since 0.3. Before, a Power Reserve result refused with 404 while the
-    switch was off was kept failed here, and its failure was then counted as told."""
-    switched_off = exc.status == 404 and exc.words() == "Not Found"
+    server in trouble, a redirect, or a 404 that is not the server's own refusal (the
+    bench switch off, and since 0.9.3 a host's own page: _not_the_servers_refusal).
+    Before 0.8.7, a Power Reserve result refused with 404 while the switch was off was
+    kept failed here, and its failure was then counted as told. Since 0.9.3 _post holds a
+    reading by this same rule: before, it set one aside for good on a redirect."""
     return (exc.status in (401, 403, 429) or exc.status >= 500 or 300 <= exc.status < 400
-            or switched_off)
+            or _not_the_servers_refusal(exc))
 
 
 def _fail_run(client: backoffice.Client, run_id: str, reason: str) -> bool:
@@ -1214,7 +1228,7 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
     in each claim, starts a run without waiting for it, and watches every run on
     each round, including those a stopped bridge left running."""
     takes = {"own_trend": own_trend}     # the server's word, kept up to date by _supervise
-    asked, troubles, resend_at = 0, 0, 0.0
+    asked, troubles, resend_at, refused_token = 0, 0, 0.0, 0
     # 0.8.6: what a bridge before this one held, and the question to the server of which
     # tests it has open on this bench, asked at the start and after every trouble.
     reconcile_due, reconcile_at = takes_runs, 0.0
@@ -1241,14 +1255,24 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
             continue
         except backoffice.ServerError as exc:
             reconcile_due = takes_runs
+            still = " Still trying."
             if exc.status == 401:
-                raise Stop(_explain(exc)) from None      # revoked: waiting changes nothing
+                # A revoked token stays refused, and then waiting changes nothing. But a server
+                # whose database is being restored refuses it for a moment too, and stopping at
+                # once left every test this bench records unwatched (no Stop, no Abandon, no
+                # result) until a person came. So since 0.9.3 it is asked again for about ten
+                # minutes first; a token refused when `run` starts still stops at once.
+                refused_token += 1
+                if refused_token >= REFUSED_TOKEN_TRIES:
+                    raise Stop(_explain(exc)) from None
+                still = " Still trying for about ten minutes, in case the server is being restored."
             if troubles == 0:
-                say(f"{_stamp()} {_explain(exc)} Still trying.")
+                say(f"{_stamp()} {_explain(exc)}{still}")
                 log.warning("run: server answered %s", exc.status)
             _pause(TROUBLE_WAIT_S[-1])
             troubles += 1
             continue
+        refused_token = 0
         if troubles:
             say(f"{_stamp()} Connected again.")
             log.info("run: connected again")
@@ -1284,9 +1308,9 @@ def _connect(client: backoffice.Client, settings: config.Settings, *, tries=None
     """Check the copy and say hello, waiting while the server cannot be reached or
     is not answering properly. A bench computer that has just been switched on
     is often not online yet, and `run` is started at sign-in: giving up there
-    would leave the bench offline until someone noticed. A wrong copy, a refused
-    token or an out-of-date bridge still stops at once. `tries` bounds the wait
-    (tests)."""
+    would leave the bench offline until someone noticed. Since 0.9.3 that includes
+    a host's own 404 page (_not_the_servers_refusal). A wrong copy, a refused token
+    or an out-of-date bridge still stops at once. `tries` bounds the wait (tests)."""
     troubles = 0
     while True:
         try:
@@ -1295,8 +1319,7 @@ def _connect(client: backoffice.Client, settings: config.Settings, *, tries=None
         except backoffice.Unreachable as exc:
             words, wait = str(exc), TROUBLE_WAIT_S[min(troubles, len(TROUBLE_WAIT_S) - 1)]
         except backoffice.ServerError as exc:
-            switched_off = exc.status == 404 and exc.words() == "Not Found"
-            if not (exc.status == 429 or exc.status >= 500 or switched_off):
+            if not (exc.status == 429 or exc.status >= 500 or _not_the_servers_refusal(exc)):
                 raise Stop(_explain(exc)) from None
             words, wait = _explain(exc), TROUBLE_WAIT_S[-1]
         else:

@@ -12,7 +12,9 @@ What these hold:
     leaves nothing in the outbox;
   * a reading is never lost: with the server away it is kept (exit 3) and resend
     posts it, with the same key, so it is stored once;
-  * a reading the server will never accept is set aside, not sent again;
+  * a reading the server will never accept is set aside, not sent again; since
+    0.9.3 a redirect, or a 404 page that is not the server's own, is not such a
+    refusal and the reading is kept;
   * the wrong copy is refused before anything is sent;
   * what Timegrapher did not give is not sent.
 """
@@ -270,6 +272,37 @@ class TestRead(CliCase):
                              .read_text(encoding="utf-8"))
         self.assertEqual(refused["reading"], reading)
         self.assertIn("422", refused["refused"])
+
+    def test_a_redirect_or_a_hosts_own_page_keeps_the_reading_for_later(self):
+        # 0.9.3. A redirect, or a 404 page with none of the server's words (a host whose server
+        # is down or being restored), said nothing about the reading, yet set it aside for good
+        # as if the server had refused its content.
+        for answer, words in (("redirect", "The server address redirects elsewhere."),
+                              ("page", "a page that is not the server's own (404)")):
+            if answer == "redirect":
+                self.server.status_for_post = 302
+            else:
+                self.server.host_pages.append(("/api/v1/bench/readings", 404))
+            code, text = self.bench.run("read", "3001", "1")
+            self.server.status_for_post = None
+            self.assertEqual(code, 3, text)
+            self.assertIn(words, text)
+            self.assertIn("The reading is kept on this computer.", text)
+            self.assertEqual(len(outbox.waiting()), 1)
+            self.assertFalse((self.bench.data / "refused").exists())
+            code, text = self.bench.run("resend")
+            self.assertEqual(code, 0, text)
+            self.assertIn("Stored.", text)
+            self.assertEqual(outbox.waiting(), [])
+        self.assertEqual(len(self.posted()), 2)
+        # The server's own 404, with its own words, is still a refusal for good.
+        self.server.status_for_post = 404
+        self.server.detail_for_post = "That watch is not on that work order."
+        code, text = self.bench.run("read", "3001", "1")
+        self.assertEqual(code, 1, text)
+        self.assertIn("did not accept the reading: That watch is not on that work order.", text)
+        self.assertEqual(outbox.waiting(), [])
+        self.assertEqual(len(list((self.bench.data / "refused").glob("*.json"))), 1)
 
 
 class TestWhatTheWatchDoes(CliCase):

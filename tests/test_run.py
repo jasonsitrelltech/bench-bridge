@@ -19,7 +19,9 @@ What these hold:
     itself when the server answers again;
   * since 0.9.3, an outbox file another program holds for an instant, or one that
     went meanwhile, never ends run: what could not be done is done on a later round,
-    and a reading the outbox could not take is posted all the same;
+    and a reading the outbox could not take is posted all the same; a token refused
+    while run runs is asked again for about ten minutes before it stops; and a 404
+    page that is not the server's own is waited out at the start;
   * one bridge at a time: a second run, and a read, refuse while one is running;
   * the token is never printed or logged.
 """
@@ -342,11 +344,47 @@ class TestNothingIsLost(RunCase):
         self.assertEqual(self.bench.pauses, [])
 
     def test_a_revoked_token_stops_run_with_what_to_do(self):
-        self.server.status_for_claim = [401]
-        code, text = self.run_for(5)
+        # Since 0.9.3 after about ten minutes of refusals, not at the first one: a server
+        # whose database is being restored refuses the token for a moment too.
+        self.server.status_for_claim = [401] * 30
+        code, text = self.run_for(40)
         self.assertEqual(code, 1, text)
         self.assertIn("The server refused the bench token.", text)
-        self.assertEqual(len(self.server.claims), 1)
+        self.assertEqual(text.count("Still trying for about ten minutes, in case the server is being "
+                                    "restored."), 1)
+        self.assertEqual(len(self.server.claims), cli.REFUSED_TOKEN_TRIES)
+        self.assertEqual(self.bench.pauses, [30.0] * (cli.REFUSED_TOKEN_TRIES - 1))
+        self.assertEqual(cli.REFUSED_TOKEN_TRIES * cli.TROUBLE_WAIT_S[-1], 600.0)
+
+    def test_a_token_refused_for_a_moment_is_waited_out(self):
+        # 0.9.3: one 401 from a claim stopped `run` for good, and every test the bench was
+        # recording went unwatched (no Stop, no Abandon, no result) until a person came.
+        self.server.status_for_claim = [401, 401]
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for(4)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count("Still trying"), 1)
+        self.assertIn("Connected again.", text)
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_refusals_with_an_answer_between_never_add_up_to_a_stop(self):
+        last = cli.REFUSED_TOKEN_TRIES - 1
+        self.server.status_for_claim = [401] * last + [200] + [401] * last
+        code, text = self.run_for(2 * last + 3)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.server.claims), 2 * last + 3)
+
+    def test_a_hosts_own_page_at_the_start_is_waited_for(self):
+        # 0.9.3: a 404 page with none of the server's words (a host whose server is down or
+        # being restored) stopped `run` at its start, though the switch's own 404 was waited for.
+        self.server.host_pages.extend([("/api/v1/bench/hello", 404)] * 2)
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for(3)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count("Still trying."), 1)
+        self.assertIn("a page that is not the server's own (404)", text)
+        self.assertIn("Connected.", text)
+        self.assertEqual(len(self.posted()), 1)
 
     def test_the_servers_pace_is_kept_inside_bounds(self):
         self.assertEqual(cli._poll_wait({"poll_after_s": 5}), 5.0)

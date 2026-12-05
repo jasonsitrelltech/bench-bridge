@@ -117,6 +117,10 @@ class FakeServer:
         self.lists_open_runs = True  # what hello says ("open_runs": a back office since 0.8.6's)
         self.installs = []           # 0.8.7: the install id each call carried (None: none)
         self.results_refused = []    # 0.8.7: (status, detail) to answer the next results with, once each
+        # 0.9.3: answers that are not the server's own, each ONCE: (path prefix, status), sent as a
+        # host's own HTML page, with none of the server's words (a host whose server is down or
+        # being restored).
+        self.host_pages = []
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -161,6 +165,16 @@ class FakeServer:
                         self.wfile.write(b'{"ok": tr')       # 9 of the 100 bytes it said
                         self.wfile.flush()
                         self.close_connection = True
+                        return None
+                for at, (prefix, status) in enumerate(server.host_pages):
+                    if self.path.startswith(prefix):
+                        del server.host_pages[at]
+                        page = b"<html><body><h1>404</h1><p>This page could not be found.</p></body></html>"
+                        self.send_response(status)
+                        self.send_header("Content-Type", "text/html")
+                        self.send_header("Content-Length", str(len(page)))
+                        self.end_headers()
+                        self.wfile.write(page)
                         return None
                 if server.redirect_to:
                     return self._send(302, {}, {"Location": server.redirect_to + self.path})
