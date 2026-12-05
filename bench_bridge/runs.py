@@ -65,7 +65,9 @@ the state files and carries on. While a recorder runs it asks Windows not to sle
 (the standard Windows call; it lets go when none runs). It refuses to start a run
 with less than 30 GB free where runs are kept, since an 80 hour run can write
 27.6 GB of sound. A run's folder, with its sound, is deleted keep_run_days after
-its result was posted; the result stays on the shop's server.
+its result was posted; the result stays on the shop's server. Since 0.9.3 a run
+whose result the server refused for good is kept until a person deletes it: its
+folders hold the only copy of the test.
 
 Each run's own folder is a clean Timegrapher session folder (FOLDER), outside
 Timegrapher's library. The bridge's files sit beside it, in FOLDER.bridge:
@@ -174,6 +176,9 @@ class Run:
     phase: str = RECORDING        # first_read while the first read listens (pid is its), then recording
     bph: int | None = None        # the beat rate the first read found, which the recorder holds
     audio_file: str = ""          # `run --file`: the recording both are played from, in place of the microphone
+    # 0.9.3: the server refused its result for good, so its folders hold the only copy of the
+    # test: prune never deletes them, and `bench-bridge status` lists them for a person.
+    result_refused: bool = False
 
     @property
     def bridge_dir(self) -> Path:
@@ -498,16 +503,19 @@ def active(settings: config.Settings) -> list:
     return [run for run in load_all(settings) if run.active]
 
 
-def finish(run: Run, state: str) -> None:
-    """Record how a run ended on this computer: posted, failed or abandoned."""
+def finish(run: Run, state: str, *, result_refused: bool = False) -> None:
+    """Record how a run ended on this computer: posted, failed or abandoned; with
+    result_refused (0.9.3), failed because the server refused its result for good, so its
+    folders are kept until a person deletes them (prune)."""
     run.state = state
+    run.result_refused = run.result_refused or result_refused
     run.ended_at = datetime.now(timezone.utc).isoformat()
     _children.pop(run.id, None)
     _unread.pop(run.id, None)
     _unread_said.discard(run.id)
     _forget_trend(run.id)                 # 0.9.1: not read again, and not held in memory
     if not keep(run):
-        _ended[run.id] = (run.state, run.ended_at)
+        _ended[run.id] = (run.state, run.ended_at, run.result_refused)
 
 
 def retry_ending(run: Run) -> bool:
@@ -520,7 +528,7 @@ def retry_ending(run: Run) -> bool:
     ended = _ended.get(run.id)
     if ended is None:
         return False
-    run.state, run.ended_at = ended
+    run.state, run.ended_at, run.result_refused = ended
     if keep(run):
         _ended.pop(run.id, None)
     return True
@@ -1056,14 +1064,16 @@ def prune(settings: config.Settings) -> None:
     """Delete the folders (with their sound) of runs whose result was posted, or
     that ended with none, more than keep_run_days ago. Only a run's own two
     folders, named in its state file and directly inside the runs folder, are
-    ever touched; a run still recording never is."""
+    ever touched; a run still recording never is, and (0.9.3) neither is one whose
+    result the server refused: the server keeps nothing of that test, and tells the
+    shop the recording stays on this computer. Before, it went 14 days later."""
     root = config.runs_dir(settings)
     days = settings.keep_run_days
     if days <= 0:
         return
     cutoff = time.time() - days * 86400
     for run in load_all(settings):
-        if run.active or not run.ended_at:
+        if run.active or not run.ended_at or run.result_refused:
             continue
         try:
             ended = datetime.fromisoformat(run.ended_at).timestamp()

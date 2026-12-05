@@ -57,7 +57,10 @@ What these hold:
     restart of the bridge; and a recorder whose state cannot be written after it is
     ended and never started again;
   * since 0.9.3, a clock that steps back never holds a running test's summaries (and
-    with them Stop and Abandon).
+    with them Stop and Abandon); setup moves the first stand with the bench's own
+    microphone, and `stations remove` takes a name; a latest figure the server would
+    not keep is left out of a summary; and a run whose result the server refused is
+    kept until a person deletes it.
 """
 
 import json
@@ -1315,6 +1318,58 @@ class TestPrune(PowerReserveCase):
         self.assertFalse(old.bridge_dir.exists())
         self.assertTrue(Path(live_run.folder).exists())  # still recording: never touched
 
+    def test_a_run_whose_result_the_server_refused_is_kept_until_a_person_deletes_it(self):
+        # 0.9.3: its folders went 14 days after it ended, though the server keeps nothing of
+        # the test and tells the shop the recording stays on the bench computer.
+        settings = config.load_settings()
+        root = config.runs_dir(settings)
+        made = []
+        for letter, refused in (("c", True), ("d", False)):
+            run = runs.Run(id=letter * 8 + "-1", reading_key="run-" + letter * 32, station="stand-1",
+                           position="DU", folder=str(root / f"{letter}_run"), label=f"TST-300{len(made)}_w1")
+            Path(run.folder).mkdir(parents=True)
+            (Path(run.folder) / "audio-001.flac").write_bytes(b"sound")
+            runs.save(run)
+            runs.finish(run, "failed", result_refused=refused)
+            run.ended_at = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+            runs.save(run)
+            made.append(run)
+        kept, gone = made
+        runs.prune(settings)
+        self.assertTrue((Path(kept.folder) / "audio-001.flac").is_file())
+        self.assertTrue(kept.bridge_dir.is_dir())
+        self.assertFalse(Path(gone.folder).exists())      # one that ended with no result goes, as before
+        code, text = self.bench.run("status")
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"Kept         {kept.label}: its result was not accepted by the server. The "
+                      f"recording stays until you delete {kept.folder} and {kept.bridge_dir}", text)
+        self.assertNotIn(gone.label, text)
+
+    def test_a_refused_runs_ending_kept_on_a_later_round_is_still_kept_from_prune(self):
+        # Its ending could not be saved at once (another program had the state file): the
+        # next round keeps it, and the mark with it.
+        settings = config.load_settings()
+        root = config.runs_dir(settings)
+        run = runs.Run(id="e" * 8 + "-1", reading_key="run-" + "e" * 32, station="stand-1",
+                       position="DU", folder=str(root / "e_run"))
+        Path(run.folder).mkdir(parents=True)
+        runs.save(run)
+        save = runs.save
+
+        def held(this):
+            raise PermissionError(13, "in use", str(this.bridge_dir / runs.STATE_FILE))
+
+        runs.save = held
+        try:
+            runs.finish(run, "failed", result_refused=True)
+        finally:
+            runs.save = save
+        again = self.states()[run.id]                      # the file still says it runs
+        self.assertEqual((again.state, again.result_refused), ("running", False))
+        self.assertTrue(runs.retry_ending(again))
+        kept = self.states()[run.id]
+        self.assertEqual((kept.state, kept.result_refused), ("failed", True))
+
 
 
 class TestAFileThatCannotBeTouchedForAMoment(PowerReserveCase):
@@ -2048,6 +2103,9 @@ class TestTheServersAnswers(PowerReserveCase):
         self.assertEqual(self.server.failed, [(support.RUN_ID, "result_refused")])
         self.assertIn("The recording and Timegrapher's result stay in", text)
         self.assertIn(self.states()[support.RUN_ID].folder, text)
+        # 0.9.3: kept until a person deletes it, and said so (prune left it 14 days).
+        self.assertIs(self.states()[support.RUN_ID].result_refused, True)
+        self.assertIn("until you delete it; bench-bridge status lists it.", text)
 
     def test_an_abandoned_run_whose_ending_cannot_be_kept_stays_abandoned(self):
         # 0.8.5. Its save refused while Abandon was handled, the next round took the killed

@@ -187,7 +187,9 @@ hours pass.
 - **A result the server keeps.** A figure outside what the server keeps (an hour's rate past
   9,999 s/d, say) is left out of the result, never moved to the bound, and `bridge.log` says
   how many; `record.json` keeps them. A result refused all the same is reported as
-  `result_refused`, and the console says where the recording is.
+  `result_refused`, and the console says where the recording is. The server keeps nothing of
+  that test, so its two folders are kept until you delete them, whatever `keep_run_days`
+  says, and `bench-bridge status` lists them.
 - **A file held for a moment.** A run's files are read and replaced on every round, and
   another program (a virus scanner, a backup) can hold one for an instant. That is that
   round's trouble only: a state that could not be kept is kept on a later round, a finished
@@ -222,7 +224,8 @@ hours pass.
   `%LOCALAPPDATA%\bench-bridge\runs` unless `setup --runs-dir` names another drive (kept as a
   full path; setup refuses to move the runs while a test records); with another run recording
   it also keeps the room that run may still write. A run's sound is deleted 14 days after its
-  result was posted (`keep_run_days`); the result stays with the server.
+  result was posted (`keep_run_days`); the result stays with the server. A run whose result
+  the server refused is kept until you delete it.
 - **Why a run did not happen**, as the bridge tells the server: `disk_full` (too little
   room), `no_station` (this computer has no such station), `recorder_ended` (the recorder
   ended with no result), `bad_request` (a value outside the bridge's own bounds).
@@ -308,7 +311,7 @@ Both are for trying the chain out with no microphone.
 | `%APPDATA%\bench-bridge\handed.json` | The Power Reserve Tests the server handed to this computer in the last 30 days, written the moment a claim's answer is read: the bridge never fails one of these itself |
 | `%APPDATA%\bench-bridge\runs_folders.json` | The folders this computer has kept runs in, so one it cannot see for a moment (a drive unplugged, a share offline) is "cannot tell", never "no tests here" |
 | `%LOCALAPPDATA%\bench-bridge\takes\` | Each take, with its sound, for 30 days. Sound never leaves this computer |
-| `%LOCALAPPDATA%\bench-bridge\runs\` (or `--runs-dir`) | Each Power Reserve run: Timegrapher's own folder with its sound, and beside it `NAME.bridge\` with the state file, what the recorder printed, its live file and the first read's own folder `first-read`. Deleted 14 days after the result is posted |
+| `%LOCALAPPDATA%\bench-bridge\runs\` (or `--runs-dir`) | Each Power Reserve run: Timegrapher's own folder with its sound, and beside it `NAME.bridge\` with the state file, what the recorder printed, its live file and the first read's own folder `first-read`. Deleted 14 days after the result is posted; one whose result the server refused, only by you |
 | `%LOCALAPPDATA%\bench-bridge\outbox\` | Readings not yet accepted by the server |
 | `%LOCALAPPDATA%\bench-bridge\refused\` | A reading the server will never accept, kept for a look |
 | `%LOCALAPPDATA%\bench-bridge\install_id` | This install's own id, sent with every call of `run`, so the server names as this computer's only the tests it took |

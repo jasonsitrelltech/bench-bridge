@@ -1134,12 +1134,14 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
                 # running for up to 92 hours while the bench took no other job. Since 0.9.1
                 # it is told why, so the card says the result was not accepted and where the
                 # recording still is (before, "failed": "The check failed on the bench computer.").
+                # Since 0.9.3 its folders are kept until a person deletes them (runs.prune).
                 log.warning("run %s: result refused, status %s; its folders are %s and %s",
                             run.id, exc.status, run.folder, run.bridge_dir)
                 _fail_run(client, run.id, "result_refused")
-                runs.finish(run, "failed")
+                runs.finish(run, "failed", result_refused=True)
                 say(f"{_stamp()} The server did not accept the Power Reserve result: {_explain(exc)} "
-                    f"The recording and Timegrapher's result stay in {run.folder}.")
+                    f"The recording and Timegrapher's result stay in {run.folder} until you delete "
+                    "it; bench-bridge status lists it.")
             continue
         runs.finish(run, "posted")
         log.info("run %s: result posted, created=%s", run.id, answer.get("created"))
@@ -1506,6 +1508,11 @@ def cmd_status(args) -> int:
         rate = f", at {run.bph:,} bph held" if run.bph else ""
         stop = "" if run.stop_file or run.first_reading else " (its Timegrapher cannot stop it early)"
         say(f"  Running      {run.label or run.id}: since {run.started_at[:16]} UTC, {state}{rate}{stop}")
+    for run in runs.load_all(settings):
+        # 0.9.3: a test whose result the server refused is kept until a person deletes it.
+        if run.result_refused:
+            say(f"  Kept         {run.label or run.id}: its result was not accepted by the server. "
+                f"The recording stays until you delete {run.folder} and {run.bridge_dir}")
     if args.check:
         client = backoffice.Client(settings.server, config.load_token())
         _check_copy(client, settings)
