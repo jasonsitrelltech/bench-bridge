@@ -116,7 +116,8 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
   administrator rights.
 - **Stop it:** close its window, or press Ctrl+C in it.
 - **One bridge at a time.** A second `run` refuses to start, and `read` and `clock` refuse
-  while `run` is running: two recorders on one microphone would spoil both takes.
+  while `run` is running, as does setup's offer to measure the clock: two recorders on one
+  microphone would spoil both takes.
 - **The live view:** while it listens, the bridge has Timegrapher keep its live file in the
   take's folder and sends what it holds with each "still listening" call, about once a
   second: the beats of the last 30 seconds (when each came, and how early or late against a

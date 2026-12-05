@@ -3,8 +3,9 @@
 
 """One bridge at a time on this bench computer.
 
-`bench-bridge run` holds this lock for as long as it runs, and `read` and
-`clock` hold it while they use the microphone. So a second `run` refuses to
+`bench-bridge run` holds this lock for as long as it runs, and `read`, `clock`
+(and since 0.9.3 setup, when it measures the clock) and `stations`, when it
+listens, hold it while they use the microphone. So a second `run` refuses to
 start, and nothing records while something else is recording: two recorders on
 one microphone would spoil both takes.
 

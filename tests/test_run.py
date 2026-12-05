@@ -486,6 +486,31 @@ class TestOneBridgeAtATime(RunCase):
                 with lock.held():
                     pass
 
+    def test_setup_measures_the_clock_only_when_no_bridge_is_running(self):
+        # 0.9.3: setup's offer to measure the clock took no lock, unlike `clock`, so its 20
+        # minutes recorded beside a running bridge's checks and tests on the same microphone.
+        def setup():
+            return self.bench.run("setup", "--server", self.server.url, "--token-file",
+                                  str(self.bench.token_file()))
+
+        def clocks():
+            return [argv for argv in self.bench.timegrapher_runs() if argv[:1] == ["clock"]]
+
+        cli._interactive = lambda: True                      # support.Bench puts both back
+        cli._ask = lambda prompt, ended="": "y" if prompt.startswith("Measure this microphone") else ""
+        with lock.held():
+            code, text = setup()
+        self.assertEqual(code, cli.EXIT_USAGE, text)
+        self.assertIn("its clock was not measured. Setup is done. Stop the running bridge, then run: "
+                      "bench-bridge clock", text)
+        self.assertEqual(clocks(), [])
+        self.assertIn("This computer is now the bench 'Main bench'", text)    # the rest of setup is kept
+        # With no bridge running, it measures.
+        code, text = setup()
+        self.assertEqual(code, 0, text)
+        self.assertIn("The microphone's clock is measured and saved.", text)
+        self.assertEqual(len(clocks()), 1)
+
 
 class TestTheTokenStaysOut(RunCase):
     def test_run_never_prints_or_logs_the_token(self):

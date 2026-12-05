@@ -222,16 +222,17 @@ def _measure(settings: config.Settings, cmd: list, folder: Path, *, position: st
 
 
 @contextlib.contextmanager
-def _bench_lock():
+def _bench_lock(busy: str = ""):
     """Hold the bench's one lock (lock.py), or stop with words for the person at
-    the bench when another bench-bridge on this computer has it."""
+    the bench when another bench-bridge on this computer has it (`busy`, when the
+    usual words do not fit)."""
     try:
         with lock.held():
             yield
     except lock.Busy:
-        raise Stop("The bench bridge is already running on this computer, so the microphone "
-                   "is in use. Use Read from Bench in the back office, or stop the "
-                   "running bridge first.", EXIT_USAGE) from None
+        raise Stop(busy or "The bench bridge is already running on this computer, so the microphone "
+                           "is in use. Use Read from Bench in the back office, or stop the "
+                           "running bridge first.", EXIT_USAGE) from None
 
 
 def _choose_watch(found: dict, wanted) -> dict:
@@ -381,7 +382,12 @@ def cmd_setup(args) -> int:
         answer = _ask("Measure this microphone's clock now? It takes 20 minutes, with nothing "
                       "on the microphone. [y/N] ").lower()
         if answer in ("y", "yes"):
-            timegrapher.clock_measure(cmd, device=settings.device)
+            # 0.9.3: under the bench's lock, as `clock` measures it. Without it the 20 minutes
+            # recorded beside a running bridge's checks and tests on the same microphone.
+            with _bench_lock("The bench bridge is running on this computer, so the microphone is "
+                             "in use and its clock was not measured. Setup is done. Stop the "
+                             "running bridge, then run: bench-bridge clock"):
+                timegrapher.clock_measure(cmd, device=settings.device)
             say("The microphone's clock is measured and saved.")
             return EXIT_OK
     say("Before the first real reading, measure the microphone's clock once: bench-bridge clock")
