@@ -315,13 +315,24 @@ def cmd_setup(args) -> int:
             say("Microphones Timegrapher sees:")
             for index, mic in enumerate(found, start=1):
                 mark = " (default)" if mic.get("is_default") else ""
+                if old.device and str(mic.get("id")) == old.device:
+                    mark += " (current)"
                 say(f"  {index}. {mic.get('name')}{mark}")
-            answer = _ask("Which one is on the watch stand? Number, or Enter for the default: ")
+            # 0.9.3: Enter keeps the bench's microphone, and now says so; it said "the default"
+            # whatever the bench had.
+            keep = "Enter to keep the current one" if old.device else "Enter for the default"
+            answer = _ask(f"Which one is on the watch stand? Number, or {keep}: ")
             if answer.isdigit() and 1 <= int(answer) <= len(found):
                 device = str(found[int(answer) - 1].get("id") or "")
 
     # Power Reserve Tests (0.5.0): the stand on this microphone is a station.
-    stations = old.stations
+    stations = [dict(s) for s in (old.stations or [])]
+    if not _interactive() and stations:
+        # 0.9.3: the first station is where Read from Bench listens, so it follows the bench's
+        # microphone here too. Before, a setup with --device and nobody typing moved the
+        # bench's own microphone (Read from Bench, the clock) and left Stand 1 on the old one,
+        # where its Power Reserve Tests went on listening.
+        stations[0]["device"] = device or ""
     if _interactive():
         current = (config.stations_of(old) or [config.DEFAULT_STATION])[0]
         name = _ask(f"Name of this stand, for Power Reserve Tests [{current['name']}]: ") or current["name"]

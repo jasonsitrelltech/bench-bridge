@@ -932,6 +932,43 @@ class TestTheStationsCommand(PowerReserveCase):
         self.assertEqual(self.stations()[1], {"key": "stand-2", "name": "Stand 2", "device": "mic-default",
                                               "position": "CL"})
 
+    def setup_again(self, *extra):
+        return self.bench.run("setup", "--server", self.server.url, "--token-file",
+                              str(self.bench.token_file()), "--no-clock", *extra)
+
+    def test_setup_with_a_microphone_named_moves_the_first_stand_with_the_bench(self):
+        # 0.9.3: with nobody typing, setup --device moved the bench's own microphone (Read
+        # from Bench, `clock`) and left Stand 1, where they listen, on the old one: its Power
+        # Reserve Tests went on listening on another microphone.
+        self.bench.run("stations", "add", "Stand 2", "--device", "mic-two")
+        code, text = self.setup_again("--device", "mic-default")
+        self.assertEqual(code, 0, text)
+        settings = config.load_settings()
+        self.assertEqual(settings.device, "mic-default")
+        self.assertEqual([s["device"] for s in config.stations_of(settings)], ["mic-default", "mic-two"])
+        self.assertEqual(self.stations()[1]["name"], "Stand 2")              # the others are kept
+        # Onto the microphone another stand has: refused, and nothing changes.
+        code, text = self.setup_again("--device", "mic-two")
+        self.assertEqual(code, cli.EXIT_FAILED, text)
+        self.assertIn("already", text)
+        self.assertEqual([s["device"] for s in self.stations()], ["mic-default", "mic-two"])
+        self.assertEqual(config.load_settings().device, "mic-default")
+
+    def test_by_hand_enter_at_the_microphone_keeps_the_current_one_and_says_so(self):
+        # 0.9.3: the question said "Enter for the default" and Enter kept the bench's own.
+        code, text = self.setup_again("--device", "mic-two")
+        self.assertEqual(code, 0, text)
+        asked = []
+        cli._interactive = lambda: True
+        cli._ask = lambda prompt, ended="": asked.append(prompt) or ""     # support.Bench puts both back
+        code, text = self.setup_again()
+        cli._interactive = lambda: False
+        self.assertEqual(code, 0, text)
+        self.assertIn("  2. Stand-in Microphone (current)", text)
+        self.assertIn("Which one is on the watch stand? Number, or Enter to keep the current one: ", asked)
+        self.assertEqual(config.load_settings().device, "mic-two")
+        self.assertEqual(self.stations()[0]["device"], "mic-two")
+
     def test_by_hand_the_bridge_listens_and_the_stand_takes_the_microphone_picked(self):
         os.environ["FAKE_TG_HEARS"] = "mic-two"
         asked = []

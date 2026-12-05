@@ -250,7 +250,8 @@ microphone: a recording that starts on a microphone another program is already l
 begins with "the computer fell behind reading this input" and a break at its very start.
 
 The first station is where Read from Bench listens; `set` can move it to another microphone
-(which is then the bench's own, for Read from Bench and `clock` too), and it is never removed.
+(which is then the bench's own, for Read from Bench and `clock` too), `setup` moves it with the
+bench's own microphone, and it is never removed.
 A station with a run going is neither changed nor removed. A station left on "the default
 input" follows Windows' choice of default, which can change when a microphone is plugged in, so
 `run` checks again when it starts: while two stations are on one microphone it leaves the tests
