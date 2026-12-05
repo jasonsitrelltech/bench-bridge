@@ -9,7 +9,8 @@ What these hold:
     published contract describes it and sends numbers only: the running
     figures, and the strip's beats as [time_s, lead_ms, side]. A figure that is
     not there is left out, a number that is not finite is not a number, a beat
-    that is not a beat is skipped, and the strip is capped;
+    that is not a beat is skipped, and the strip is capped; since 0.9.3 a running
+    figure outside what the server keeps is left out too, never moved to the bound;
   * a live file that is missing, half-written or something else is no view at
     all, and never an error: the take goes on;
   * `run` asks Timegrapher for a live file only when the server says it takes
@@ -97,6 +98,30 @@ class TestTheTranslation(unittest.TestCase):
                                               beats_heard="many"))
         self.assertEqual(view, {"watch_heard": True, "strip": [[1.0, 0.5, 0], [5.0, -0.25, 1]]})
         self.assertTrue(all(math.isfinite(v) for beat in view["strip"] for v in beat))
+
+    def test_a_figure_the_server_would_not_keep_is_left_out_never_moved_to_the_bound(self):
+        # 0.9.3. The server drops a whole view holding one figure outside what it keeps (an
+        # amplitude past 400 degrees, read with too high a lift angle, say), and the strip
+        # stopped for the rest of the check. Such a figure is left out; the rest goes.
+        reading = dict(document()["reading"], rate_s_per_day=12000.0, amplitude_deg=455.3,
+                       beat_error_unlock_ms=150.0, bph=1800)
+        view = live.from_timegrapher(document(reading=reading))
+        for key in ("rate_s_per_day", "amplitude_deg", "beat_error_ms", "beat_error_source", "bph"):
+            self.assertNotIn(key, view)
+        self.assertEqual((view["watch_heard"], view["beats_heard"], view["period_ms"], len(view["strip"])),
+                         (True, 184, 125.0, 3))
+        # The other side of each bound, the same.
+        reading = dict(document()["reading"], rate_s_per_day=-10000.0, amplitude_deg=-1.0,
+                       beat_error_unlock_ms=-100.5, bph=150000)
+        view = live.from_timegrapher(document(reading=reading))
+        for key in ("rate_s_per_day", "amplitude_deg", "beat_error_ms", "beat_error_source", "bph"):
+            self.assertNotIn(key, view)
+        # At the bounds themselves every figure goes, as it was read.
+        reading = dict(document()["reading"], rate_s_per_day=-9999.0, amplitude_deg=400.0,
+                       beat_error_unlock_ms=100.0, bph=3600)
+        view = live.from_timegrapher(document(reading=reading))
+        self.assertEqual((view["rate_s_per_day"], view["amplitude_deg"], view["beat_error_ms"],
+                          view["beat_error_source"], view["bph"]), (-9999.0, 400.0, 100.0, "unlock", 3600))
 
     def test_the_strip_is_capped_at_the_newest_beats(self):
         beats = [[n * 0.1, 0.0, float(n % 2)] for n in range(1000)]

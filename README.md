@@ -123,7 +123,10 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
   second: the beats of the last 30 seconds (when each came, and how early or late against a
   clock at the beat rate) and the running rate, amplitude and beat error. Numbers only. They
   are a view on the microphone's own clock; the reading that is stored still comes from
-  Timegrapher's report after the take. Sound never leaves this computer.
+  Timegrapher's report after the take. Sound never leaves this computer. A running figure
+  outside what the server keeps (an amplitude past 400 degrees, read with too high a lift
+  angle, say) is left out, never moved to the bound, here and in a Power Reserve Test's
+  summary: the server drops a whole view or summary that holds one.
 - **Cancel:** when staff cancel a request the bridge stops listening within a couple of
   seconds and nothing is stored.
 - **If the server cannot be reached** the bridge says so once and keeps trying. A reading

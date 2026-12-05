@@ -26,7 +26,9 @@ What is sent is numbers only, and bounded:
 
 The same two rules as everywhere else: a figure Timegrapher did not give is left
 out (it gives none until enough beats are heard, and none when no regular beat
-is found), and only a finite number is a number.
+is found), and only a finite number is a number. And since 0.9.3 a running figure
+outside what the shop's server keeps (FIGURE_BOUNDS) is left out too, never moved
+to the bound, as a finished result's are (runs.py).
 
 The running figures are Timegrapher's own live reading: an average over its
 last 10 seconds, on the sound card's own clock. They are a view while the bench
@@ -41,6 +43,24 @@ from .reading import _beat_error, number
 
 MAX_BEATS = 400            # 30 seconds at 36,000 bph is 300
 _DECIMALS = 3
+# What the shop's server keeps of each running figure (0.9.3), as for a finished result's
+# hours (runs._HOUR_BOUNDS) and the trend's points (trend._BOUNDS). The server drops a whole
+# view or summary that holds one figure outside them, so before, one such figure (an
+# amplitude past 400 degrees, read with too high a lift angle, say) stopped the strip for
+# the rest of a check, and left a running test's card on its old figures and trend.
+FIGURE_BOUNDS = {"rate_s_per_day": (-9999.0, 9999.0), "amplitude_deg": (0.0, 400.0),
+                 "beat_error_ms": (-100.0, 100.0), "bph": (3600, 144000)}
+
+
+def _figure(value, name: str, digits: int):
+    """A running figure as it is sent: rounded, or None when it is not a finite number or
+    is outside what the server keeps (left out, never moved to the bound)."""
+    figure = number(value)
+    if figure is None:
+        return None
+    figure = round(figure, digits)
+    low, high = FIGURE_BOUNDS[name]
+    return figure if low <= figure <= high else None
 
 
 def from_timegrapher(document) -> dict | None:
@@ -64,19 +84,20 @@ def from_timegrapher(document) -> dict | None:
         out["watch_heard"] = heard
 
     if heard is not False:
-        rate = number(reading.get("rate_s_per_day"))
+        rate = _figure(reading.get("rate_s_per_day"), "rate_s_per_day", 2)
         if rate is not None:
-            out["rate_s_per_day"] = round(rate, 2)
-        amplitude = number(reading.get("amplitude_deg"))
+            out["rate_s_per_day"] = rate
+        amplitude = _figure(reading.get("amplitude_deg"), "amplitude_deg", 1)
         if amplitude is not None:
-            out["amplitude_deg"] = round(amplitude, 1)
+            out["amplitude_deg"] = amplitude
         beat_error, source = _beat_error(reading)
+        beat_error = _figure(beat_error, "beat_error_ms", _DECIMALS)
         if beat_error is not None:
-            out["beat_error_ms"] = round(beat_error, _DECIMALS)
+            out["beat_error_ms"] = beat_error
             out["beat_error_source"] = source
-    bph = number(reading.get("bph"))
-    if bph is not None and bph > 0:
-        out["bph"] = int(round(bph))
+    bph = _figure(reading.get("bph"), "bph", 0)
+    if bph is not None:
+        out["bph"] = int(bph)
     period = number(strip.get("period_s"))
     if period is not None and period > 0:
         out["period_ms"] = round(period * 1000.0, _DECIMALS)

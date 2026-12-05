@@ -1280,6 +1280,20 @@ class TestTranslations(unittest.TestCase):
         self.assertTrue(live.summary_from_timegrapher({**document, "done": True})["done"])
         self.assertIsNone(live.summary_from_timegrapher({"schema": "something else"}))
 
+    def test_a_latest_figure_the_server_would_not_keep_is_left_out_and_the_summary_goes(self):
+        # 0.9.3. The server drops a whole summary holding one figure outside what it keeps,
+        # and only the trend's points were held to it: with too high a lift angle every
+        # summary of the test read past 400 degrees, and the card had no figures and no trend.
+        document = {"schema": "timegrapher.live/1", "recorded_s": 3600.0, "done": False, "beats_heard": 28800,
+                    "reading": {"watch_heard": True, "rate_s_per_day": 3.04, "amplitude_deg": 455.2,
+                                "beat_error_unlock_ms": -0.31, "beat_error_source": "unlock", "bph": 28800},
+                    "trend": {"t_s": [30, 60], "rate": [3.1, 3.0], "amplitude": [455.0, 399.9],
+                              "beat_error": [0.3, 0.3]}}
+        summary = live.summary_from_timegrapher(document)
+        self.assertNotIn("amplitude_deg", summary)
+        self.assertEqual((summary["rate_s_per_day"], summary["beat_error_ms"], summary["bph"]), (3.04, -0.31, 28800))
+        self.assertEqual(summary["trend"], [[30.0, 3.1, None, 0.3], [60.0, 3.0, 399.9, 0.3]])
+
 
 class TestPrune(PowerReserveCase):
     def test_a_finished_runs_folders_go_after_keep_run_days_and_a_running_one_never(self):
