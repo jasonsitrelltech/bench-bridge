@@ -233,10 +233,24 @@ def load_settings() -> Settings:
 def _write_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(data)
-    if sys.platform != "win32":
-        os.chmod(tmp, 0o600)
+    if sys.platform == "win32":
+        tmp.write_bytes(data)       # the user's own profile folder; the token is encrypted (dpapi.py)
+    else:
+        _write_private(tmp, data)
     os.replace(tmp, path)
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Write `path` as a new file only this user can read, from the moment it exists
+    (0.9.3). Before, off Windows, it was written with the default permissions and
+    narrowed to the user's own after, so for a moment the token was as readable as any
+    new file. A file left there by a write that was cut short is removed first, never
+    written through: it could hold wider permissions, or be a link to another file."""
+    path.unlink(missing_ok=True)
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(handle, "wb") as out:
+        out.write(data)
+    os.chmod(path, 0o600)           # exactly the user's own, whatever the umask
 
 
 def save_settings(settings: Settings) -> Path:

@@ -4,7 +4,12 @@
 """Settings, the server address and the token store."""
 
 import json
+import os
+import stat
+import sys
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import support
 from bench_bridge import config, dpapi
@@ -77,6 +82,51 @@ class TestTheToken(unittest.TestCase):
             with self.assertRaises(config.ConfigError) as caught:
                 config.load_token()
             self.assertIn("setup again", str(caught.exception))
+
+
+class TestTheFilesAreTheUsersOwnFromTheStart(unittest.TestCase):
+    """0.9.3. Off Windows the settings and the token were written with the default
+    permissions and narrowed to the user's own after, so for a moment the token was as
+    readable as any new file. Each is now made with the user's permissions only, as a new
+    file: one left there by a write that was cut short is removed first, never reused."""
+
+    def test_off_windows_each_file_is_made_new_with_the_users_permissions_only(self):
+        made = []
+        real_open = os.open
+
+        def recording_open(path, flags, mode=0o777, *args, **kwargs):
+            made.append((Path(path).name, flags, mode))
+            return real_open(path, flags, mode, *args, **kwargs)
+
+        with support.Bench() as bench:
+            bench.home.mkdir(parents=True)
+            (bench.home / "settings.json.tmp").write_text("left by a write cut short", encoding="utf-8")
+            saved = config.Settings(server="https://backend.example.com", bench_name="Main bench")
+            with mock.patch.object(config.sys, "platform", "linux"), \
+                    mock.patch.object(config.os, "open", recording_open):
+                config.save_settings(saved)
+            self.assertEqual(config.load_settings(), saved)
+            self.assertFalse((bench.home / "settings.json.tmp").exists())
+        self.assertEqual(len(made), 1, made)
+        name, flags, mode = made[0]
+        self.assertEqual((name, mode), ("settings.json.tmp", 0o600))
+        self.assertEqual(flags & (os.O_CREAT | os.O_EXCL), os.O_CREAT | os.O_EXCL)
+
+    @unittest.skipIf(sys.platform == "win32", "file modes are not Windows' protection")
+    def test_the_token_is_the_users_own_whatever_the_umask_and_a_link_is_not_followed(self):
+        with support.Bench() as bench:
+            bench.home.mkdir(parents=True)
+            elsewhere = bench.root / "elsewhere.txt"
+            elsewhere.write_text("not the bridge's", encoding="utf-8")
+            os.symlink(elsewhere, bench.home / "token.bin.tmp")
+            umask = os.umask(0)
+            try:
+                config.save_token(support.TOKEN)
+            finally:
+                os.umask(umask)
+            self.assertEqual(stat.S_IMODE(config.token_path().stat().st_mode), 0o600)
+            self.assertEqual(config.load_token(), support.TOKEN)
+            self.assertEqual(elsewhere.read_text(encoding="utf-8"), "not the bridge's")
 
 
 @unittest.skipUnless(dpapi.available(), "Windows data protection is only on Windows")
