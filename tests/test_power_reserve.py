@@ -881,6 +881,20 @@ class TestTheStationsCommand(PowerReserveCase):
         self.assertEqual(code, 0, text)
         self.assertEqual([s["key"] for s in self.stations()], ["stand-1"])
 
+    def test_remove_takes_a_station_by_its_name_as_its_help_says(self):
+        # 0.9.3: `remove` matched keys only, so "remove Stand 2" said there was no such station.
+        self.bench.run("stations", "add", "Stand 2", "--device", "mic-two")
+        code, text = self.bench.run("stations", "remove", "stand 2")           # its name, any case
+        self.assertEqual(code, 0, text)
+        self.assertEqual([s["key"] for s in self.stations()], ["stand-1"])
+        for argv, words in ((("remove", "Stand 1"), "Read from Bench listens"),   # the first, by its name
+                            (("remove", "Stand 9"), "no station 'Stand 9'"),
+                            (("remove",), "bench-bridge stations remove stand-2")):
+            code, text = self.bench.run("stations", *argv)
+            self.assertEqual(code, cli.EXIT_USAGE, text)
+            self.assertIn(words, text)
+        self.assertEqual([s["key"] for s in self.stations()], ["stand-1"])
+
     def test_a_microphone_already_in_use_or_unknown_is_refused(self):
         for device, words in (("mic-default", "already"), ("mic-nine", "sees no microphone")):
             code, text = self.bench.run("stations", "add", "Stand 2", "--device", device)

@@ -233,7 +233,7 @@ bench-bridge stations add "Stand 2" --device <id> --position CU
 bench-bridge stations set stand-1                       # by hand: put Stand 1 on the microphone you pick
 bench-bridge stations set "Stand 2" --device <id> --position CL
 bench-bridge stations check                             # what each stand's microphone hears, now
-bench-bridge stations remove stand-2
+bench-bridge stations remove stand-2                    # by its key or its name, as set takes it
 ```
 
 Each stand needs its own microphone (two stands on one microphone would hear one watch, so the

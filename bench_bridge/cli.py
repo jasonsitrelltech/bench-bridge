@@ -1673,10 +1673,10 @@ def _check_microphone(found: list, stations: list, index, device: str) -> None:
                        "microphone would hear one watch.", EXIT_USAGE)
 
 
-def _station_index(stations: list, target) -> int:
+def _station_index(stations: list, target, example: str = "set stand-1") -> int:
     """Where the station named by its key (or its name, any case) is in the list."""
     if not target:
-        raise Stop("Name the station, by its key or its name: bench-bridge stations set stand-1",
+        raise Stop(f"Name the station, by its key or its name: bench-bridge stations {example}",
                    EXIT_USAGE)
     for index, station in enumerate(stations):
         if target and (station["key"] == target or station["name"].lower() == str(target).lower()):
@@ -1784,11 +1784,10 @@ def cmd_stations(args) -> int:
             station["position"] = args.position
         settings.stations = stations
     else:   # remove
-        target = args.key or args.name
-        keys = [s["key"] for s in stations]
-        if target not in keys:
-            raise Stop(f"This bench has no station {target!r}.", EXIT_USAGE)
-        if target == keys[0]:
+        # By its key or its name, as `set` and the help say (0.9.3: it took only the key).
+        index = _station_index(stations, args.key or args.name, example="remove stand-2")
+        target = stations[index]["key"]
+        if index == 0:
             raise Stop(f"{stations[0]['name']} is where Read from Bench listens; it stays. "
                        "Change its microphone with `bench-bridge stations set`.", EXIT_USAGE)
         _refuse_if_running(settings, target)
