@@ -975,6 +975,16 @@ def _next_due(due: float, now: float, every: float) -> float:
     return now + every
 
 
+def _waits(due: float, now: float, every: float) -> bool:
+    """Whether a run's summary, due at `due`, is still to wait at `now` (0.9.3). A summary is
+    never due more than `every` after the one before went (_next_due), so one due further
+    off than that was scheduled before this computer's clock stepped back (a correction
+    from the internet, a person setting it): it goes now, and the schedule starts again
+    from here. Waited for, it held every summary, and with them the shop's Stop and
+    Abandon, which come in their answers, for as long as the step."""
+    return now < due <= now + every
+
+
 def _supervise(client: backoffice.Client, settings: config.Settings, *, every: float,
                force: bool = False, takes: dict | None = None, cmd: list | None = None) -> bool:
     """Watch every Power Reserve Test this computer is running, once: send the
@@ -1029,7 +1039,7 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
             # what is kept is when the NEXT summary is due (_next_due); a run kept by 0.8.3 or
             # older holds when its last one went, which is the same moment less `every`.
             due = max(run.sent_summary_at, _summary_sent.get(run.id, 0.0))
-            if not force and time.time() < due:
+            if not force and _waits(due, time.time(), every):
                 continue
             try:
                 answer = client.run_summary(run.id, runs.summary(run, own_trend=takes.get("own_trend") is True),

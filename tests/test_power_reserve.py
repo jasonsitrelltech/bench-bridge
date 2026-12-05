@@ -55,7 +55,9 @@ What these hold:
     and every summary says whether its recorder will be stoppable, so a stop asked
     then ends the test once it records; Abandon ends it; it carries on across a
     restart of the bridge; and a recorder whose state cannot be written after it is
-    ended and never started again.
+    ended and never started again;
+  * since 0.9.3, a clock that steps back never holds a running test's summaries (and
+    with them Stop and Abandon).
 """
 
 import json
@@ -66,7 +68,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import support
-from bench_bridge import cli, config, live, runs
+from bench_bridge import backoffice, cli, config, live, runs
 
 
 def _first_read(argv) -> bool:
@@ -1540,6 +1542,40 @@ class TestTheSummariesPace(unittest.TestCase):
         # due at once, then on the schedule from there.
         self.assertEqual(cli._next_due(0.0, 1700000000.0, 15.0), 1700000015.0)
 
+    def test_a_summary_due_further_off_than_the_pace_goes_now(self):
+        # 0.9.3. The time a summary is due is this computer's clock. A summary is never due
+        # more than the pace after the last went, so one due further off was scheduled before
+        # the clock stepped back (a correction from the internet, a person setting it).
+        # Waited for, it held every summary, and the shop's Stop and Abandon, for the step.
+        self.assertTrue(cli._waits(110.0, 100.0, 15.0))           # due in 10 s: it waits
+        self.assertTrue(cli._waits(115.0, 100.0, 15.0))           # due in the pace itself: it waits
+        self.assertFalse(cli._waits(100.0, 100.0, 15.0))          # due now: it goes
+        self.assertFalse(cli._waits(90.0, 100.0, 15.0))           # late: it goes
+        self.assertFalse(cli._waits(3700.0, 100.0, 15.0))         # due in an hour: the clock stepped back
+        self.assertFalse(cli._waits(115.5, 100.0, 15.0))
+        # Sent then, the next is the pace from now, not from the hour ahead.
+        self.assertEqual(cli._next_due(3700.0, 100.0, 15.0), 115.0)
+
+
+class TestAClockThatStepsBack(PowerReserveCase):
+    def test_a_clock_stepped_back_an_hour_never_holds_a_running_tests_summaries(self):
+        # 0.9.3: a summary scheduled before the step went an hour late, and with it the
+        # shop's Stop and Abandon.
+        os.environ["FAKE_TG_PR_S"] = "30"
+        self.server.queue.append(support.a_run())
+        self.run_until(lambda: bool(self.records()) and bool(self.server.summaries))
+        run = self.states()[support.RUN_ID]
+        run.sent_summary_at = cli._summary_sent[run.id] = time.time() + 3600.0
+        runs.save(run)
+        before = len(self.server.summaries)
+        settings = config.load_settings()
+        client = backoffice.Client(settings.server, config.load_token())
+        self.assertTrue(cli._supervise(client, settings, every=15.0, takes={}, cmd=None))
+        self.assertEqual(len(self.server.summaries), before + 1)
+        self.assertLessEqual(self.states()[support.RUN_ID].sent_summary_at, time.time() + 15.0)
+        # Within the pace again: the next one waits for it.
+        cli._supervise(client, settings, every=15.0, takes={}, cmd=None)
+        self.assertEqual(len(self.server.summaries), before + 1)
 
 
 class TestTheServersAnswers(PowerReserveCase):
