@@ -168,11 +168,14 @@ def _post(client: backoffice.Client, payload: dict, *, kept: str = "") -> int:
             say(words)
             say(kept)
             return EXIT_KEPT
-        outbox.refuse(key, f"{exc.status}: {words}")
         log.warning("post %s: refused, status %s", key, exc.status)
+        if not outbox.refuse(key, f"{exc.status}: {words}"):
+            log.warning("post %s: it could not be set aside this instant; tried again later", key)
         say(f"The server did not accept the reading: {words}")
         return EXIT_FAILED
-    outbox.done(key)
+    if not outbox.done(key):
+        log.warning("post %s: stored, and it could not be taken out of the outbox this instant; "
+                    "it goes again later and is stored once", key)
     log.info("post %s: stored, created=%s", key, answer.get("created"))
     say("Stored." if answer.get("created") else "Already stored (this reading was sent before).")
     return EXIT_OK
@@ -810,9 +813,19 @@ def _do_request(client: backoffice.Client, settings: config.Settings, cmd: list,
         _fail(client, rid, "bridge_stopped")
         raise
     say(f"         Reading: {reading.summary(payload)}")
-    outbox.put(payload)
-    code = _post(client, payload,
-                 kept="The reading is kept and will be sent when the server answers again.")
+    kept = "The reading is kept and will be sent when the server answers again."
+    try:
+        outbox.put(payload)
+    except OSError as exc:
+        # 0.9.3: an outbox that cannot be written this instant (another program has the
+        # file, a full disk) ended `run`. The reading is posted all the same: only a post
+        # that does not reach the server now loses it, and the take's folder still holds
+        # Timegrapher's report.
+        log.warning("request %s: the reading could not be written to the outbox (%s)", rid,
+                    type(exc).__name__)
+        kept = ("It could not be written to the outbox, so it is not sent again by itself. "
+                f"Timegrapher's report of the take is in {folder}.")
+    code = _post(client, payload, kept=kept)
     if code == EXIT_FAILED:
         _fail(client, rid, "reading_refused")
 

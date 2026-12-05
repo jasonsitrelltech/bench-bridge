@@ -17,6 +17,9 @@ What these hold:
   * when the reading cannot be taken the server is told why with a short code;
   * a reading is never lost: with the server away it is kept, and run sends it by
     itself when the server answers again;
+  * since 0.9.3, an outbox file another program holds for an instant, or one that
+    went meanwhile, never ends run: what could not be done is done on a later round,
+    and a reading the outbox could not take is posted all the same;
   * one bridge at a time: a second run, and a read, refuse while one is running;
   * the token is never printed or logged.
 """
@@ -351,6 +354,111 @@ class TestNothingIsLost(RunCase):
         self.assertEqual(cli._poll_wait({"poll_after_s": 99999}), cli.MAX_POLL_S)
         for junk in ({}, {"poll_after_s": "soon"}, {"poll_after_s": True}, {"poll_after_s": None}, None):
             self.assertEqual(cli._poll_wait(junk, 2.0), 2.0)
+
+
+class TestTheOutboxNeverEndsRun(RunCase):
+    """0.9.3. An outbox file another program held for an instant (a virus scanner, a
+    backup), or one that went meanwhile, ended `bench-bridge run` with a traceback:
+    done() took in its stride only a file already gone, refuse() wrote and removed with
+    no guard, waiting() looked at each file's time outside any guard, put() had none, and
+    `run` caught only the server's own troubles. A Power Reserve Test recording meanwhile
+    was then reported on by nobody until a person started the bridge again."""
+
+    def held(self, method: str, folder: str, times: int = 1) -> list:
+        """Path.<method> refusing its first `times` calls on a file in the data folder's
+        `folder`, as Windows refuses a file another program has open."""
+        real, refused = getattr(Path, method), []
+
+        def refusing(path, *args, **kwargs):
+            if path.parent.name == folder and len(refused) < times:
+                refused.append(path.name)
+                raise PermissionError(13, "The process cannot access the file because it is being "
+                                          "used by another process", str(path))
+            return real(path, *args, **kwargs)
+
+        setattr(Path, method, refusing)
+        self.addCleanup(setattr, Path, method, real)
+        return refused
+
+    def test_a_stored_reading_that_cannot_leave_the_outbox_now_goes_again_and_is_stored_once(self):
+        refused = self.held("unlink", "outbox")
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("Traceback", text)
+        self.assertIn("Stored.", text)
+        self.assertEqual(refused, [f"{support.REQUEST_KEY}.json"])
+        self.assertEqual([key for key, _ in outbox.waiting()], [support.REQUEST_KEY])
+        self.assertIn("could not be taken out of the outbox", self.bench.log_text())
+        # The next round sends it again: the server has it already, and it leaves the outbox.
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertIn("Already stored", text)
+        self.assertEqual(outbox.waiting(), [])
+        self.assertEqual(list(self.server.readings), [support.REQUEST_KEY])
+        self.assertEqual(self.server.failed, [])
+
+    def test_a_refused_reading_that_cannot_be_set_aside_now_stays_and_is_moved_later(self):
+        key = "take-" + "e" * 32
+        reading = {"reading_key": key, "position": "DU"}
+        outbox.put(reading)
+        refused_copy = self.bench.data / "refused" / f"{key}.json"
+        # Its copy cannot be written, then the reading cannot be read: it stays where it is,
+        # whole, each time (never set aside empty).
+        self.held("write_text", "refused")
+        self.assertIs(outbox.refuse(key, "422: That reading was refused."), False)
+        self.held("read_text", "outbox")
+        self.assertIs(outbox.refuse(key, "422: That reading was refused."), False)
+        self.assertEqual(outbox.waiting(), [(key, reading)])
+        self.assertFalse(refused_copy.exists())
+        # A moment later it moves, whole.
+        self.assertIs(outbox.refuse(key, "422: That reading was refused."), True)
+        self.assertEqual(outbox.waiting(), [])
+        self.assertEqual(json.loads(refused_copy.read_text(encoding="utf-8")),
+                         {"refused": "422: That reading was refused.", "reading": reading})
+
+    def test_a_file_that_went_or_is_held_as_the_outbox_is_read_is_left_for_a_later_round(self):
+        keys = ["take-" + letter * 32 for letter in "abc"]
+        for key in keys:
+            outbox.put({"reading_key": key})
+        real = Path.stat
+
+        def gone(path, *args, **kwargs):
+            if path.name == f"{keys[1]}.json":
+                raise FileNotFoundError(2, "The system cannot find the file specified", str(path))
+            return real(path, *args, **kwargs)
+
+        Path.stat = gone
+        self.addCleanup(setattr, Path, "stat", real)
+        self.assertEqual(sorted(key for key, _ in outbox.waiting()), [keys[0], keys[2]])
+        # A file whose name is not a reading's key is never sent (refuse and done would refuse it).
+        Path.stat = real
+        (self.bench.data / "outbox" / "not a key!.json").write_text(
+            json.dumps({"reading_key": "not a key!"}), encoding="utf-8")
+        self.assertEqual(sorted(key for key, _ in outbox.waiting()), keys)
+
+    def test_an_outbox_that_cannot_be_written_never_ends_run_and_the_reading_is_posted(self):
+        put = outbox.put
+
+        def full(reading):
+            raise OSError(28, "No space left on device")
+
+        outbox.put = full
+        self.addCleanup(setattr, outbox, "put", put)
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for(2)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stored.", text)
+        self.assertEqual(list(self.server.readings), [support.REQUEST_KEY])
+        self.assertIn("could not be written to the outbox", self.bench.log_text())
+        # With the server away as well, it says plainly that this reading is not kept.
+        self.server.readings.clear()
+        self.server.status_for_post = 503
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for(2)
+        self.assertEqual(code, 0, text)
+        self.assertIn("It could not be written to the outbox, so it is not sent again by itself.", text)
+        self.assertEqual((outbox.waiting(), self.server.readings), ([], {}))
 
 
 class TestOneBridgeAtATime(RunCase):
