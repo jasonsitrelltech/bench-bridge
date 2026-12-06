@@ -155,8 +155,13 @@ def _not_the_servers_refusal(error: backoffice.ServerError) -> bool:
 
 def _explain(error: backoffice.ServerError) -> str:
     if error.status == 401:
-        return ("The server refused the bench token. It may have been revoked in the back "
-                "office. Add this bench again there and run setup.")
+        # 0.9.5: a bench whose token was lost or leaked is given a New token in the back
+        # office, which keeps its id, its stations and the tests it is running; adding it
+        # again makes a new bench, so that is said only for a bench that was revoked.
+        return ("The server refused the bench token. It may have been replaced or revoked in "
+                "the back office. If this bench is still listed there, run setup with the New "
+                "token an admin gives it there; its tests carry on. If it was revoked, add it "
+                "again there and run setup.")
     if error.status == 404 and error.detail is None:
         return ("The server's address answered with a page that is not the server's own (404): "
                 "the server may be down, being restored or moving.")

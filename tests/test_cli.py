@@ -77,6 +77,11 @@ class TestSetup(CliCase):
                                     str(self.bench.token_file(support.OTHER_TOKEN)), "--no-clock")
         self.assertEqual(code, 1, text)
         self.assertIn("refused the bench token", text)
+        # 0.9.5: a replaced token is fixed with the bench's New token, which keeps its tests;
+        # adding the bench again is said only for one that was revoked
+        self.assertIn("run setup with the New token", text)
+        self.assertIn("If it was revoked, add it again", text)
+        self.assertNotIn("Add this bench again", text)
         self.assertFalse(config.settings_path().exists())
         self.assertFalse(config.token_path().exists())
         self.assertNotIn(support.OTHER_TOKEN, text)

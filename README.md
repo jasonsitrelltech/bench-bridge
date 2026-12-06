@@ -70,8 +70,9 @@ one after it.
    bench-bridge selftest
    ```
 
-A lost token cannot be shown again. Revoke the bench in the back office, add it again and
-run setup.
+A lost token cannot be shown again: in the back office, click New token beside the bench
+and run setup with the new one. The bench keeps its stations, its settings and any test it
+is running. Revoke is for a computer retired for good: adding it again makes a new bench.
 
 ## Update it
 
@@ -135,8 +136,9 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
   server is down or being restored): neither says anything about the reading.
 - **If the bench's token is revoked** the bridge says so, asks again for about ten minutes
   (a server whose database is being restored refuses the token for a moment too), and then
-  stops; refused when `run` starts, it stops at once. Add the bench again in the back office
-  and run setup.
+  stops; refused when `run` starts, it stops at once. If the bench is still listed in the
+  back office its token was replaced: run setup with its New token. If it was revoked, add
+  it again there and run setup.
 
 A request tells the bridge which watch the reading is for and nothing else that matters: the
 position and the length are this bench's own settings, and the bridge checks every request
