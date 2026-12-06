@@ -1,6 +1,6 @@
 [project]
 name = "bench-bridge"
-version = "0.9.4"
+version = "0.9.5"
 description = "Posts Timegrapher timing readings from a bench computer to the shop's back office"
 requires-python = ">=3.11"
 dependencies = []

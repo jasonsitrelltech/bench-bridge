@@ -59,7 +59,7 @@ later. `bench-bridge --version` prints the copyright line and the licence's
 short notice under the version.
 """
 
-__version__ = "0.9.4"
+__version__ = "0.9.5"
 
 # What `bench-bridge --version` prints under the version (0.9.2): the copyright line and
 # the short notice the GNU General Public License suggests for a program run in a
