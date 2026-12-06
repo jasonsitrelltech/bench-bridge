@@ -19,6 +19,7 @@ What is sent is numbers only, and bounded:
 
     recorded_s, beats_heard, watch_heard
     rate_s_per_day, amplitude_deg, beat_error_ms, beat_error_source, bph
+    bph_measured       the beat rate heard, as Timegrapher 1.2 gives it (0.9.6, below)
     bph_heard          the beat rate the watch is heard at, where Timegrapher says it
                        is not the rate the bench listens at (0.9.6, below)
     period_ms          the beat's period at the beat rate being listened for
@@ -40,15 +41,19 @@ figures), and at a beat rate the watch does not beat at (#2338, #2656, #2843). E
 document is translated on its own, so such a reading is sent with no figures, never
 with the last ones (the server replaces the view or summary it had whole).
 
-The rate heard (0.9.6). A Power Reserve Test holds the beat rate its first read found
-(runs.py). Held at a rate the watch does not beat at, Timegrapher 1.2 reads no rate at it
-for the whole run (at most such rates no regular beat either), and names the rate it hears
-in the caveat `set_rate_disagrees` (`heard`, a whole bph). Its `bph_measured` is no
-help: it is the rate heard worked out from the rate, and left out where there is none
-(only a lock on Auto off every standard rate gives one without, never a rate held). The
-caveat's rate goes as `bph_heard`, whether a watch was heard at the rate held or not, so
-the back office can say what the watch beats at. A server that does not know it drops
-it (unknown fields are ignored).
+The rate heard (0.9.6), two ways, each only as Timegrapher gives it, never worked out
+here. `bph_measured` is the beat rate heard worked out by Timegrapher from the rate
+(its #2223): given beside a rate, and without one only for a lock on Auto off every
+standard rate. It is a figure like the others: sent as given (not rounded), withheld
+with no regular beat. `bph_heard` is the rate Timegrapher names in its caveat
+`set_rate_disagrees` (`heard`, a whole bph) where a rate set (here, the rate a Power
+Reserve Test holds, runs.py) is not the one it hears: whether or not a rate is read at
+the rate held, and whether or not a watch is heard there, since a watch held at a rate
+it does not beat at is mostly heard as no regular beat at it, with no rate, for the
+whole run. It goes as a whole number (rounded, should one ever come with a fraction: the
+server takes only a whole number there, and one with a fraction would cost the whole
+view), so the back office can say what the watch beats at. A server that does not know
+either drops it (unknown fields are ignored).
 
 The running figures are Timegrapher's own live reading: an average over its
 last 10 seconds, on the sound card's own clock. They are a view while the bench
@@ -72,13 +77,14 @@ FIGURE_BOUNDS = {"rate_s_per_day": (-9999.0, 9999.0), "amplitude_deg": (0.0, 400
                  "beat_error_ms": (-100.0, 100.0), "bph": (3600, 144000)}
 
 
-def _figure(value, name: str, digits: int):
-    """A running figure as it is sent: rounded, or None when it is not a finite number or
-    is outside what the server keeps (left out, never moved to the bound)."""
+def _figure(value, name: str, digits: int | None):
+    """A running figure as it is sent: rounded (not with digits None), or None when it is not
+    a finite number or is outside what the server keeps (left out, never moved to the bound)."""
     figure = number(value)
     if figure is None:
         return None
-    figure = round(figure, digits)
+    if digits is not None:
+        figure = round(figure, digits)
     low, high = FIGURE_BOUNDS[name]
     return figure if low <= figure <= high else None
 
@@ -127,6 +133,9 @@ def from_timegrapher(document) -> dict | None:
         if beat_error is not None:
             out["beat_error_ms"] = beat_error
             out["beat_error_source"] = source
+        measured = _figure(reading.get("bph_measured"), "bph", None)
+        if measured is not None:
+            out["bph_measured"] = measured
     bph = _figure(reading.get("bph"), "bph", 0)
     if bph is not None:
         out["bph"] = int(bph)

@@ -161,7 +161,8 @@ class TestOpenTimegrapher12(unittest.TestCase):
 
     def test_figures_that_go_blank_mid_take_are_sent_blank_never_the_last_ones(self):
         figured = live.from_timegrapher(document(reading=reading_1_2()))
-        self.assertEqual((figured["rate_s_per_day"], figured["amplitude_deg"]), (-6.95, 261.6))
+        self.assertEqual((figured["rate_s_per_day"], figured["amplitude_deg"], figured["bph_measured"]),
+                         (-6.95, 261.6, 28797.7))
         # A watch heard whose beats span too little for figures since a dropout: no figures,
         # and the watch still heard.
         waiting = live.from_timegrapher(document(reading=reading_1_2(fit_waiting=True, **NO_FIGURES),
@@ -174,9 +175,31 @@ class TestOpenTimegrapher12(unittest.TestCase):
             **NO_FIGURES)))
         self.assertEqual({key: none[key] for key in none if key != "strip"},
                          {"recorded_s": 24.0, "beats_heard": 184, "watch_heard": False, "period_ms": 125.0})
-        # 1.2's own additions are never sent: numbers the bridge names, and nothing else.
-        for word in ("bph_measured", "fit_waiting", "finding_beat", "generation", "bph_set"):
+        # Of 1.2's own additions only the beat rate heard is sent: numbers the bridge names.
+        for word in ("bph_measured_se", "fit_waiting", "finding_beat", "generation", "bph_set"):
             self.assertNotIn(word, json.dumps([figured, waiting, none]))
+
+    def test_the_beat_rate_heard_from_the_rate_goes_only_as_timegrapher_gives_it(self):
+        # 0.9.6. `bph_measured` (1.2's #2223): Timegrapher works it out from the rate, beside
+        # a rate; without one only for a lock on Auto off every standard rate. Sent as given,
+        # not rounded, bounded as the beat rate is, and withheld with no regular beat.
+        view = live.from_timegrapher(document(reading=reading_1_2(bph_measured=28797.66449)))
+        self.assertEqual(view["bph_measured"], 28797.66449)
+        self.assertIs(type(view["bph_measured"]), float)
+        off = live.from_timegrapher(document(reading=reading_1_2(
+            rate_s_per_day=None, bph_measured=19012.4,
+            caveats=[{"code": "off_standard_rate", "bph_measured": 19012.4, "bph_measured_se": None}])))
+        self.assertEqual(off["bph_measured"], 19012.4)
+        self.assertNotIn("rate_s_per_day", off)
+        # Never worked out here from the rate and the rate listened at, never sent with no
+        # regular beat, and never a value the server would not keep.
+        for reading in (reading_1_2(bph_measured="absent"), reading_1_2(watch_heard=False),
+                        reading_1_2(bph_measured="28797.7"), reading_1_2(bph_measured=True),
+                        reading_1_2(bph_measured=float("nan")), reading_1_2(bph_measured=3599.9),
+                        reading_1_2(bph_measured=144000.1)):
+            with self.subTest(reading={key: reading.get(key) for key in ("bph_measured", "watch_heard")}):
+                self.assertNotIn("bph_measured", live.from_timegrapher(document(reading=reading)))
+        self.assertEqual(live.summary_from_timegrapher(document(reading=reading_1_2()))["bph_measured"], 28797.7)
 
     def test_the_rate_timegrapher_names_as_heard_is_sent_where_the_rate_held_is_not_the_watchs(self):
         # A Power Reserve Test holds its first read's rate. A 21,600 watch held at 28,800 is
@@ -190,10 +213,19 @@ class TestOpenTimegrapher12(unittest.TestCase):
         for key in ("rate_s_per_day", "amplitude_deg", "beat_error_ms", "beat_error_source"):
             self.assertNotIn(key, view)
         self.assertEqual(live.summary_from_timegrapher(held_wrong)["bph_heard"], 21600)
-        # Read far from the rate held, the rate stays and the rate heard is named beside it.
+        # Where a watch is heard and the rate read at the rate held stays (read far from it,
+        # #2326), the rate heard is named beside it all the same (17,571 set to 18,000).
         far = live.from_timegrapher(document(reading=reading_1_2(
-            rate_s_per_day=-2174.0, bph_set=28800, caveats=[{"code": "set_rate_disagrees", "heard": 28075}])))
-        self.assertEqual((far["rate_s_per_day"], far["bph_heard"]), (-2174.0, 28075))
+            rate_s_per_day=-2064.0, bph=18000, bph_set=18000, bph_measured=17571.0,
+            caveats=[{"code": "set_rate_disagrees", "heard": 17571}])))
+        self.assertEqual((far["watch_heard"], far["rate_s_per_day"], far["bph_measured"], far["bph_heard"]),
+                         (True, -2064.0, 17571.0, 17571))
+        # A whole number always: the server takes an int there, and a float with a fraction
+        # would cost the whole view. Timegrapher's is whole; one that is not is rounded.
+        for heard, sent in ((21600, 21600), (21600.0, 21600), (17570.6, 17571), (144000.0, 144000)):
+            got = live.from_timegrapher(document(reading=reading_1_2(
+                caveats=[{"code": "set_rate_disagrees", "heard": heard}])))["bph_heard"]
+            self.assertEqual((got, type(got)), (sent, int), heard)
         # Only that caveat names it: never the rate worked out from the rate, nor another
         # caveat's rate, nor a rate the server would not keep.
         for reading in (reading_1_2(),
@@ -207,9 +239,6 @@ class TestOpenTimegrapher12(unittest.TestCase):
                         reading_1_2(caveats="set_rate_disagrees")):
             with self.subTest(caveats=reading.get("caveats")):
                 self.assertNotIn("bph_heard", live.from_timegrapher(document(reading=reading)))
-        at_bound = live.from_timegrapher(document(reading=reading_1_2(
-            caveats=[{"code": "set_rate_disagrees", "heard": 144000.0}])))
-        self.assertEqual(at_bound["bph_heard"], 144000)
 
 
 class TestReadingTheFile(unittest.TestCase):

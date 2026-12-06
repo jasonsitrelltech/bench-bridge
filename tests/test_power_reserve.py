@@ -704,10 +704,11 @@ class TestOnOpenTimegrapher12(PowerReserveCase):
             if at < 5 or min(abs(phase - edge) for edge in (0, 30, 40, 50, 60)) < 0.2:
                 continue                                    # recorded_s is rounded: not at an edge
             if 30 <= phase < 50:                            # blank in the document: blank here
-                self.assertFalse(FIGURES & set(summary), summary)
+                self.assertFalse((FIGURES | {"bph_measured"}) & set(summary), summary)
                 self.assertIs(summary["watch_heard"], phase < 40, summary)
             else:
-                self.assertEqual((summary["rate_s_per_day"], summary["amplitude_deg"]), (-6.95, 261.6), summary)
+                self.assertEqual((summary["rate_s_per_day"], summary["amplitude_deg"], summary["bph_measured"]),
+                                 (-6.95, 261.6, 28797.7), summary)
         # The run's own trend: a quarter minute with no figures leaves no point (37.5, 97.5,
         # 157.5), and every point there is is made of the figures Timegrapher gave, nothing else.
         points = [point for summary in sent for point in summary.get("trend", [])]

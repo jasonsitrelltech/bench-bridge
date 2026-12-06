@@ -185,6 +185,11 @@ class TestTheRealProgram(unittest.TestCase):
         for key in ("rate_s_per_day", "amplitude_deg", "beat_error_ms", "recorded_s"):
             self.assertIn(key, last)
         self.assertIn(last["beat_error_source"], ("unlock", "drop"))
+        if _version(self.cmd) >= (1, 2, 0):
+            # 0.9.6: the beat rate heard beside the rate, as 1.2 gives it (its #2223): the rate
+            # listened at, read at that rate, unrounded.
+            self.assertAlmostEqual(last["bph_measured"], 28800 * (1 + last["rate_s_per_day"] / 86400),
+                                   delta=0.5)
         sides = {side for _at, _lead, side in last["strip"]}
         self.assertEqual(sides, {0, 1})                       # both beats of the escapement
         self.assertTrue(all(0 <= at <= 21 and abs(lead) < 1000 for at, lead, _side in last["strip"]))
@@ -262,6 +267,7 @@ class TestTheRealProgram(unittest.TestCase):
         for view in named:
             self.assertEqual(view["bph"], 28800, view)
             self.assertNotIn("rate_s_per_day", view)
+            self.assertNotIn("bph_measured", view)               # 1.2 gives none with no rate
         check = document["check"]
         self.assertEqual((check["watch_heard"], check["bph"], check["beats_found"], check["beats_expected"]),
                          (False, 28800, 0, None), check)
