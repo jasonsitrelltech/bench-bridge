@@ -9,7 +9,9 @@ through a shell, and reads the one JSON document each command prints on
 standard output. Progress and warnings go to standard error, which is passed
 straight through to the console.
 
-Commands used (Timegrapher v1.0.1, docs/reference/agent-interface.md):
+Commands used (Timegrapher v1.0.1, docs/reference/agent-interface.md; each the same in
+Open Timegrapher 1.2.0, whose command is still `timegrapher` and whose `--version`
+still starts with it):
 
     timegrapher --version
     timegrapher devices --json

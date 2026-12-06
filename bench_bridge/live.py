@@ -41,14 +41,14 @@ document is translated on its own, so such a reading is sent with no figures, ne
 with the last ones (the server replaces the view or summary it had whole).
 
 The rate heard (0.9.6). A Power Reserve Test holds the beat rate its first read found
-(runs.py). Held at a rate the watch does not beat at, Timegrapher 1.2 reads no rate and
-no regular beat at it for the whole run, and names the rate it hears in the caveat
-`set_rate_disagrees` (`heard`, a whole bph). Its `bph_measured` is no help there: it is
-the rate heard worked out from the rate, and left out where there is none (only a lock
-on Auto off every standard rate gives one without, never a rate held). The caveat's
-rate goes as `bph_heard`, whether a watch was heard at the rate held or not, so the back
-office can say what the watch beats at. A server that does not know it drops it
-(unknown fields are ignored).
+(runs.py). Held at a rate the watch does not beat at, Timegrapher 1.2 reads no rate at it
+for the whole run (at most such rates no regular beat either), and names the rate it hears
+in the caveat `set_rate_disagrees` (`heard`, a whole bph). Its `bph_measured` is no
+help: it is the rate heard worked out from the rate, and left out where there is none
+(only a lock on Auto off every standard rate gives one without, never a rate held). The
+caveat's rate goes as `bph_heard`, whether a watch was heard at the rate held or not, so
+the back office can say what the watch beats at. A server that does not know it drops
+it (unknown fields are ignored).
 
 The running figures are Timegrapher's own live reading: an average over its
 last 10 seconds, on the sound card's own clock. They are a view while the bench

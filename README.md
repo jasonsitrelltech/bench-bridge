@@ -3,7 +3,8 @@
 A small program for a watch repair shop's bench computer. It runs
 [Timegrapher](https://github.com/peterhudson/timegrapher)'s released command line, reads the
 JSON it prints, and posts each timing reading to the shop's back office over HTTPS, with the
-bench's own token.
+bench's own token. From its 1.2.0 the program is called Open Timegrapher; its command line is
+still `timegrapher`, and this page calls it Timegrapher.
 
 - It only calls out. Nothing connects to it, and it runs no command it was sent.
 - It contains no Timegrapher code. Timegrapher is a separate program by another developer;
@@ -27,7 +28,7 @@ readings.
   for the watch, so the amplitude is computed with it.
 - **Power Reserve Tests.** Started in the back office, a test records until the watch stops,
   up to 80 hours, and the bridge posts how long the watch ran and a table of each hour. With
-  Timegrapher 1.1.0 a test can be stopped early and keeps the hours so far.
+  Timegrapher 1.1.0 or later a test can be stopped early and keeps the hours so far.
 
 Update the bridge BEFORE Timegrapher: it is written to read the Timegrapher it knows and the
 one after it.
@@ -35,10 +36,10 @@ one after it.
 ## What the bench computer needs
 
 - Windows 10 or 11.
-- Timegrapher 1.1.0 (1.0.1 still works, without stopping a test early), unzipped. Its
-  **Command Line** folder holds `timegrapher.exe`. A bench set up with an older Timegrapher
-  moves to a newer one with `bench-bridge timegrapher "<full path to the new
-  timegrapher.exe>"`, keeping its token.
+- Open Timegrapher 1.2.0 (Timegrapher 1.1.0 still works, and 1.0.1 without stopping a test
+  early), unzipped. Its **Command Line** folder holds `timegrapher.exe`. A bench set up with
+  an older Timegrapher moves to a newer one with `bench-bridge timegrapher "<full path to the
+  new timegrapher.exe>"`, keeping its token (see "Moving to Open Timegrapher 1.2" below).
 - Python 3.11 or newer (3.13 recommended), from python.org.
 - This folder, anywhere you keep it, such as `Documents\bench-bridge`.
 
@@ -97,6 +98,41 @@ program files. Nothing is set up again and no new token is needed.
 
 A newer Timegrapher is its own step: `bench-bridge timegrapher "<full path to the new
 timegrapher.exe>"`, then start the bridge again.
+
+## Moving to Open Timegrapher 1.2
+
+Update the bridge first, then:
+
+1. Unzip Open Timegrapher 1.2.0 for Windows. It unpacks into a folder of its own, `Open
+   Timegrapher 1.2.0`, and its **Command Line** folder holds `timegrapher.exe` as before.
+2. Point the bench at it, which checks the program by asking its version and keeps the token:
+
+   ```
+   bench-bridge timegrapher "C:\...\Open Timegrapher 1.2.0\Command Line\timegrapher.exe"
+   ```
+
+3. Close the bridge's window and start it again. A Power Reserve Test already recording
+   carries on with the Timegrapher it started with; the next one uses 1.2.
+
+What 1.2 changes at the bench:
+
+- **No figures where no watch was heard.** Noise, hiss or an empty stand no longer gives a
+  beat rate, beats or an amplitude. A check of an empty stand reads "no regular beat heard"
+  and now goes with no beat rate at all (1.1 named a rate it guessed from the noise).
+- **Figures can go blank for a moment.** 1.2 gives no figures on only a second or two of
+  beats, as after a knock or a dropout, and none while no watch is heard. The running figures
+  of a check, and the latest reading of a Power Reserve Test, then show none, and the test's
+  trend has a gap there. Nothing is filled in, and the check or the test goes on.
+- **A watch read at a rate it does not beat at gives no rate.** A Power Reserve Test holds
+  the beat rate its first 45 seconds found. If that read found the wrong rate (a knock or a
+  loud voice during it), 1.2 reads no rate at the rate held, and mostly no figures at all,
+  from the test's start, and its hours have none; the bridge sends the rate Timegrapher hears
+  instead (`bph_heard`), so the back office can say what the watch beats at. Such a test
+  measures nothing: abandon it and start it again with the bench quiet. Before 1.2 such a
+  test could show a rate that meant nothing.
+- **A new ending.** A stop the recorder's live check found that the saved sound does not
+  show now ends a test as `stop_not_confirmed`: the watch still ran, and its run time is at
+  least that. The bridge has known it since 0.9.1, and the console says it in words.
 
 ## Read from Bench
 
@@ -161,7 +197,9 @@ hours pass.
   beat, or heard only 72,000 bph (what a timing microphone's own 1 kHz line reads as with no
   watch on the stand, Timegrapher #2112), records nothing: the test fails as `no_rate`. While
   the first read listens its latest figures are sent. The run time counts from the recorder's
-  first beat, about a minute after the start. Keep the bench quiet in those first 45 seconds.
+  first beat, about a minute after the start. Keep the bench quiet in those first 45 seconds:
+  with Open Timegrapher 1.2 a test held at a rate the watch does not beat at shows no figures
+  at all, and is started again (see "Moving to Open Timegrapher 1.2").
 - **A station** is one stand and its microphone. `setup` names the stand on the bench's
   microphone ("Stand 1" by default) and the position it holds the watch in. The bridge reports
   its stations to the server when it starts; which microphone a station is never leaves this
@@ -220,13 +258,13 @@ hours pass.
   this computer was handed (`handed.json`: one with no state file is said in the window and
   left for a person). A runs folder it cannot see or list is "cannot tell", and it asks
   again later.
-- **Stopping a test early.** With Timegrapher 1.1.0 the bridge starts each run's recorder
-  with its own stop file (`record --stop-file`) and says in every summary that the run can be
-  stopped. When staff stop the test the server says so in the answer to the next summary, the
-  bridge makes the file, and Timegrapher ends the recording "by hand", reads the hours so far
-  and the bridge posts that result as for any other ending. The bridge reads `timegrapher
-  record --help` once to know whether its Timegrapher can; with 1.0.1 a run still ends by
-  itself.
+- **Stopping a test early.** With Timegrapher 1.1.0 or later the bridge starts each run's
+  recorder with its own stop file (`record --stop-file`) and says in every summary that the
+  run can be stopped. When staff stop the test the server says so in the answer to the next
+  summary, the bridge makes the file, and Timegrapher ends the recording "by hand", reads the
+  hours so far and the bridge posts that result as for any other ending. The bridge reads
+  `timegrapher record --help` once to know whether its Timegrapher can; with 1.0.1 a run
+  still ends by itself.
 - **Abandoning a test** in the back office ends a run with no result; the bridge ends the
   recorder at its next word and the sound stays on this computer.
 - **Keep the computer awake and on.** While a recorder runs the bridge asks Windows not to
@@ -265,9 +303,10 @@ the watch, or press Enter to listen again. `check` listens to every stand's micr
 way, at once, for a look before a test. Listening needs the microphones, so close the running
 bridge first; each short take is deleted after.
 
-Close Timegrapher's own app while tests run, or any other program that listens to a stand's
-microphone: a recording that starts on a microphone another program is already listening to
-begins with "the computer fell behind reading this input" and a break at its very start.
+Close Timegrapher's own app (Open Timegrapher, from 1.2.0) while tests run, or any other
+program that listens to a stand's microphone: a recording that starts on a microphone another
+program is already listening to begins with "the computer fell behind reading this input" and
+a break at its very start.
 
 The first station is where Read from Bench listens; `set` can move it to another microphone
 (which is then the bench's own, for Read from Bench and `clock` too), `setup` moves it with the
@@ -356,8 +395,10 @@ Nine calls, all started by the bridge, all with `Authorization: Bearer <token>`:
 
 Before each session it also reads the server's public `GET /api/health`, without the token,
 and refuses a server that is not the copy this bench was set up for. A figure Timegrapher did
-not give (no regular beat; no plus-or-minus on a short reading) is not sent, and nothing is
-ever filled in. It never sends sound.
+not give (no regular beat; no plus-or-minus on a short reading; from 1.2, no beat rate where
+no watch was heard, and figures gone blank for a moment mid-run) is not sent, or goes as null
+in a trend or an hour, and nothing is ever filled in or carried over from an earlier reading.
+A server that does not know a field drops it. It never sends sound.
 
 ## Tests
 
@@ -366,15 +407,18 @@ python -m unittest discover -s tests
 ```
 
 The tests use a stand-in for Timegrapher (`tests/fake_timegrapher.py`, which prints documents
-written from Timegrapher's published contract) and a stand-in for the server. When the real
+written from Timegrapher's published contract, in the shapes of 1.0.1, 1.1.0 or 1.2.0 as
+`FAKE_TG_VERSION` says) and a stand-in for the server. When the real
 Timegrapher is on the computer (`TIMEGRAPHER_EXE`, or `timegrapher` on the PATH),
 `tests/test_real_timegrapher.py` also runs it on a synthetic recording, so a change in what
 Timegrapher prints shows up as a red test; one of its tests plays an 80 second recording at
 its real speed and stops it, as a cancelled check is stopped, and another reads the live file
 of a real take as it grows; another plays a 40 second recording back as a Power Reserve run and
-reads its result; and with Timegrapher 1.1.0 another stops a played-back run through its stop
-file and reads its by-hand result. `tests/test_run.py` holds `run`, `tests/test_live.py` the
-live view and `tests/test_power_reserve.py` the Power Reserve Tests.
+reads its result; with Timegrapher 1.1.0 or later another stops a played-back run through its
+stop file and reads its by-hand result; one reads an empty stand (quiet hiss the test writes),
+which no first read may take a rate from; and one plays a 21,600 bph recording held at 28,800,
+which from 1.2.0 reads no rate and names the rate heard. `tests/test_run.py` holds `run`,
+`tests/test_live.py` the live view and `tests/test_power_reserve.py` the Power Reserve Tests.
 
 ## Licence
 

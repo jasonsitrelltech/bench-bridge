@@ -23,6 +23,11 @@ Sources (Timegrapher v1.0.1, docs/reference/agent-interface.md and sessions.md):
     under `confidence` (null as a whole when no watch is heard) and its
     conditions under `caveats`.
 
+Open Timegrapher 1.2.0 prints `session/5`, with fields only added where the
+bridge reads them; where no watch is heard on Auto its reading's `bph` is null
+(its #2566 and #2738: a rate guessed from noise is no rate heard), so the
+reading goes with no beat rate.
+
 Two rules, the same as the server's:
 
   * a figure Timegrapher did not give is left out. With no regular beat it

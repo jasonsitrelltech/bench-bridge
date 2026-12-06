@@ -45,6 +45,17 @@ the first read listens, its latest reading is the run's summary (never `done`,
 and no trend: the run's own trend starts with the recording), and each summary
 says whether the recorder will be stoppable (stoppable()).
 
+Open Timegrapher 1.2.0 prints `record/3`: where a take hears no watch, its check's
+`bph` is the rate set, or null on Auto (so a first read of an empty stand gives no
+rate at all, its #2738), `beats_found` 0 and `beats_expected` null. It gives no
+figures where no watch is heard, on a second or two of beats, and at a rate the watch
+does not beat at; so a run held at a wrong rate reads no rate, and mostly no figures at
+all, for the whole run (live.py sends the rate Timegrapher names as heard, `bph_heard`),
+its hours have none, and figures go blank for moments in a good run too. Every such
+figure is left out of a summary's latest reading and goes as null in its trend and in
+the result, as an hour of silence always has, and the run and its result go on as for
+any other.
+
 Since 0.9.1 the run's own trend (trend.py) is folded from the live file about every
 half second, by a thread of its own (Sampler), as well as with each summary.
 Timegrapher after 1.1.0 (its #2320) keeps the live file's trend as the whole take in
