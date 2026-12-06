@@ -168,7 +168,7 @@ class TestOpenTimegrapher12(unittest.TestCase):
                                                  strip={"period_s": 0.125, "generation": 3, "beats": []}))
         self.assertEqual(waiting, {"recorded_s": 24.0, "beats_heard": 184, "watch_heard": True,
                                    "bph": 28800, "period_ms": 125.0, "strip": []})
-        # No regular beat, on Auto: 1.2 gives no rate either (#2738).
+        # No regular beat, and no rate locked on yet (`finding_beat`): no figures, no beat rate.
         none = live.from_timegrapher(document(reading=reading_1_2(
             watch_heard=False, finding_beat=True, bph=None, caveats=[{"code": "no_watch", "reason": "scatter"}],
             **NO_FIGURES)))
