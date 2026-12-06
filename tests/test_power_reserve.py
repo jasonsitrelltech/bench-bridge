@@ -60,7 +60,11 @@ What these hold:
     with them Stop and Abandon); setup moves the first stand with the bench's own
     microphone, and `stations remove` takes a name; a latest figure the server would
     not keep is left out of a summary; and a run whose result the server refused is
-    kept until a person deletes it.
+    kept until a person deletes it;
+  * since 0.9.4, `run` watches the tests already recording here whatever became of its
+    stations report, sends again stations the server could not take when it started
+    (the tests come on once it does), and starts no recorder after a first read while
+    two stands share a microphone.
 """
 
 import json
@@ -1369,6 +1373,118 @@ class TestPrune(PowerReserveCase):
         self.assertTrue(runs.retry_ending(again))
         kept = self.states()[run.id]
         self.assertEqual((kept.state, kept.result_refused), ("failed", True))
+
+
+class TestTheTestsHereAreWatchedWhateverTheStations(PowerReserveCase):
+    """0.9.4: `run` reported the stations once when it started, and a report that failed (a
+    server in trouble for a moment, two stands on one microphone, a station the server would
+    not take) turned the tests off AND the watching of the tests already recording here for
+    the whole session: no summaries, no Stop or Abandon, no result, and the computer not kept
+    awake, until a person started the bridge again. Now the tests here are watched whatever
+    became of the report; stations the server could not take now are sent again until it
+    does, and the tests come on then; and while two stands share a microphone no recorder is
+    started after a first read."""
+
+    def retry_at_once(self):
+        retry = cli.STATIONS_RETRY_S
+        cli.STATIONS_RETRY_S = 0.0
+        self.addCleanup(setattr, cli, "STATIONS_RETRY_S", retry)
+
+    def stations(self, *extra):
+        settings = config.load_settings()
+        settings.stations = [{"key": "stand-1", "name": "Stand 1", "device": "", "position": "DU"},
+                             *extra]
+        config.save_settings(settings.check())
+
+    def test_stations_the_server_could_not_take_now_are_sent_again_and_the_tests_come_on(self):
+        self.retry_at_once()
+        self.server.status_for_stations = 503
+
+        def back():
+            if self.server.stations:
+                self.server.status_for_stations = None             # the server answers again
+            return any(claim.get("runs") for claim in self.server.claims)
+
+        code, text = self.run_until(back)
+        self.assertIn(code, (0, 130), text)
+        self.assertIn("Power Reserve Tests are off for now: the stations could not be reported", text)
+        self.assertIn("They are sent again every", text)
+        self.assertIn("Power Reserve Tests on: Stand 1 (DU).", text)
+        self.assertGreaterEqual(len(self.server.stations), 2)
+        self.assertNotIn("runs", self.server.claims[0])              # off at first
+        self.assertIs(self.server.claims[-1]["runs"], True)          # on once they were taken
+
+    def test_stations_refused_for_good_are_not_sent_again(self):
+        self.retry_at_once()
+        self.server.status_for_stations = 422
+        cli._pause = lambda s: None
+        code, text = self.bench.run("run", "--polls", "4")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.server.stations), 1)
+        self.assertEqual(self.server.claims, [{"position": "DU", "seconds": 80}] * 4)
+
+    def recording_then_stopped(self):
+        """A test that records here, with the bridge stopped while it does."""
+        os.environ["FAKE_TG_PR_S"] = "8"
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.records()) and bool(self.server.summaries))
+        self.assertEqual(code, 130, text)
+        self.assertTrue(runs.running(self.states()[support.RUN_ID]))
+        runs._children.clear()                                       # a new bridge process starts empty
+        return len(self.server.summaries), len(self.server.claims), len(self.awake_calls)
+
+    def test_a_test_recording_here_is_watched_while_the_stations_are_refused(self):
+        summaries, claims, awake = self.recording_then_stopped()
+        self.server.status_for_stations = 422                       # a station the server will not take
+        code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        self.assertIn("Power Reserve Tests are off for now", text)
+        self.assertIn("Watching 1 Power Reserve Test(s) started before", text)
+        self.assertGreater(len(self.server.summaries), summaries)    # its summaries went on
+        self.assertEqual(self.server.results[support.RUN_ID]["ending"], "stopped")
+        self.assertEqual(self.states()[support.RUN_ID].state, "posted")
+        self.assertIn(True, self.awake_calls[awake:])                # kept awake while it recorded
+        self.assertTrue(all("runs" not in claim for claim in self.server.claims[claims:]))
+
+    def test_a_test_recording_here_is_watched_while_two_stands_share_a_microphone(self):
+        summaries, claims, _awake = self.recording_then_stopped()
+        # Stand 1 follows the default input, and Stand 2's microphone has become the default.
+        self.stations({"key": "stand-2", "name": "Stand 2", "device": "mic-default", "position": "DU"})
+        code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        self.assertIn("Stand 1 and Stand 2 are both on Stand-in Microphone", text)
+        self.assertIn("Tests already recording on this computer are still watched", text)
+        self.assertGreater(len(self.server.summaries), summaries)
+        self.assertEqual(self.states()[support.RUN_ID].state, "posted")
+        self.assertEqual(self.server.stations, [{"stations": [{"key": "stand-1", "name": "Stand 1",
+                                                               "position": "DU"}], "runs_at_once": True}])
+        self.assertTrue(all("runs" not in claim for claim in self.server.claims[claims:]))
+
+    def test_no_recorder_starts_after_a_first_read_while_two_stands_share_a_microphone(self):
+        # One on the default input could record another stand's watch.
+        self.bench.scenario("slow", slow_s=2)                       # the first read takes 2 s
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.first_reads()))
+        self.assertEqual(code, 130, text)
+        runs._children.clear()
+        state = self.states()[support.RUN_ID]
+        deadline = time.monotonic() + 20
+        while runs.running(state) and time.monotonic() < deadline:  # the first read ends meanwhile
+            time.sleep(0.1)
+        self.assertFalse(runs.running(state))
+        self.stations({"key": "stand-2", "name": "Stand 2", "device": "mic-default", "position": "DU"})
+        cli._pause = lambda s: None
+        code, text = self.bench.run("run", "--polls", "4")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.records(), [])                         # no recorder was started
+        self.assertEqual(self.states()[support.RUN_ID].phase, runs.FIRST_READ)
+        self.assertEqual(self.server.failed, [])
+        # Each stand on its own microphone again, and the bridge started again: it records.
+        self.stations()
+        code, text = self.run_until(lambda: bool(self.records()))
+        self.assertIn(code, (0, 130), text)
+        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(self.states()[support.RUN_ID].phase, runs.RECORDING)
 
 
 

@@ -163,7 +163,10 @@ hours pass.
 - **A station** is one stand and its microphone. `setup` names the stand on the bench's
   microphone ("Stand 1" by default) and the position it holds the watch in. The bridge reports
   its stations to the server when it starts; which microphone a station is never leaves this
-  computer. More stands are added with `bench-bridge stations` (below).
+  computer. If the server cannot take them then (no answer, a moment's trouble), they are sent
+  again every minute and the tests come on once it does. Whatever becomes of the report, the
+  tests already recording on this computer are watched: their figures, Stop and Abandon, and
+  their results. More stands are added with `bench-bridge stations` (below).
 - **Several at once.** The bridge can run one recorder a station, side by side, and tells the
   server so. The server decides: it hands a bench one job at a time until the shop allows
   more than one on that bench (starting a recorder asks every input what it supports, which
@@ -267,7 +270,10 @@ A station with a run going is neither changed nor removed. A station left on "th
 input" follows Windows' choice of default, which can change when a microphone is plugged in, so
 `run` checks again when it starts: while two stations are on one microphone it leaves the tests
 off and says how to fix it (Read from Bench still works), and it says when a station's
-microphone is not connected. Start the bridge again after a change, so the server sees it.
+microphone is not connected. A test already recording on this computer is still watched
+meanwhile; one whose first read has ended starts recording only once each stand has its own
+microphone and the bridge is started again, since a stand on "the default input" could record
+another stand's watch. Start the bridge again after a change, so the server sees it.
 
 ## Take a reading by hand
 
@@ -338,7 +344,7 @@ Nine calls, all started by the bridge, all with `Authorization: Bearer <token>`:
 | `POST /api/v1/bench/requests/claim` | `run` only, every couple of seconds: is there a reading to take? It says this bench's position and length; the answer is nothing, or one request, with the lift angle to use (or none). Only a position, a number of seconds and a lift angle inside Timegrapher's range ever reach its command line; anything else is refused as a bad request |
 | `POST /api/v1/bench/requests/{id}/progress` | `run` only, about once a second while Timegrapher listens: still listening, with the live view (up to 400 beats of three numbers each, and nine running figures; only to a server that says it takes it). The answer says when staff cancelled |
 | `POST /api/v1/bench/requests/{id}/fail` | `run` only: the reading could not be taken, or a Power Reserve run could not start or ended with no result, with one short code from a fixed list (never Timegrapher's own words) |
-| `POST /api/v1/bench/stations` | `run` only, when it starts, to a server that takes Power Reserve Tests: this bench's stations, each a key, a name and a position, and that it can run several recorders at once. Every claim then says it runs tests |
+| `POST /api/v1/bench/stations` | `run` only, when it starts, to a server that takes Power Reserve Tests: this bench's stations, each a key, a name and a position, and that it can run several recorders at once; sent again every minute while the server could not take them. Every claim then says it runs tests |
 | `POST /api/v1/bench/runs/{id}/summary` | `run` only, at the server's pace (`summary_every_s` in the hello) while a recorder runs: the latest reading and the trend: to a server that draws it, the run's own, the last 65 minutes (up to 260 points of four numbers, one a quarter minute) and the whole run (up to 330, one a quarter hour) with the seconds a point of each stands for; to any other, Timegrapher's own list (up to 300 points); and whether the run can be stopped early. The answer says when staff abandoned the run, or stopped it by hand |
 | `POST /api/v1/bench/runs/{id}/result` | `run` only, when a recorder ends: Timegrapher's power-reserve document, with the lift angle it used, its version and the beat rate. Safe to send again |
 

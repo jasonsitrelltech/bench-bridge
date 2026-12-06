@@ -55,6 +55,10 @@ TROUBLE_WAIT_S = (5.0, 10.0, 30.0)
 RESEND_EVERY_S = 60.0
 RECONCILE_RETRY_S = 60.0                # 0.8.6: a hello that did not answer is asked again this long after
 REFUSED_TOKEN_TRIES = 20                # 0.9.3: a token refused while `run` runs: asked this often, 30 s apart
+STATIONS_RETRY_S = 60.0                 # 0.9.4: stations the server could not take now are sent again this often
+# 0.9.4: how the stations report went when `run` started (_report_stations). Whichever it is,
+# the Power Reserve Tests this computer already runs are watched.
+STATIONS_ON, STATIONS_LATER, STATIONS_OFF, STATIONS_SHARED = "on", "later", "off", "shared"
 HANDED_FILE = "handed.json"              # 0.8.7: the tests handed to this computer, in the settings folder
 HANDED_KEEP_S = 30 * 86400.0            # longer than any test is open (80 hours and 12 more)
 HELD_FAILS_FILE = "unsent_fails.json"   # 0.8.6: failures the server was not told of yet, in the data folder
@@ -1017,7 +1021,8 @@ def _waits(due: float, now: float, every: float) -> bool:
 
 
 def _supervise(client: backoffice.Client, settings: config.Settings, *, every: float,
-               force: bool = False, takes: dict | None = None, cmd: list | None = None) -> bool:
+               force: bool = False, takes: dict | None = None, cmd: list | None = None,
+               start_recorders: bool = True) -> bool:
     """Watch every Power Reserve Test this computer is running, once: send the
     summary of each one recording (every `every` seconds, or now with force),
     end a recorder the shop abandoned and (0.7.0) stop one the shop stopped by
@@ -1043,6 +1048,11 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
     a recorder is (its summary at the pace, Abandon), and once it has ended the
     run's recorder is started at the rate it found (`cmd` is Timegrapher's command
     line), or the test is failed as no_rate (_begin_recording).
+
+    Since 0.9.4 `run` watches the tests on this computer whatever became of its stations
+    report (_rounds). With start_recorders off (two stations on one microphone now), no
+    recorder is started after a first read: one on the default input could record another
+    stand's watch. Everything else goes on, and a failure decided before is still told.
     Returns whether any recorder still runs (the computer is then kept awake)."""
     takes = takes if takes is not None else {}
     recording = False
@@ -1117,7 +1127,11 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
             continue
         if run.first_reading:
             # Its first read has ended (0.9.0): the recorder starts at the rate it found,
-            # and its summaries keep the pace the first read's kept.
+            # and its summaries keep the pace the first read's kept. Not while two stations
+            # share a microphone (0.9.4: start_recorders), unless only a failure decided
+            # before is left to tell.
+            if not start_recorders and run.id not in _unsent_fails:
+                continue
             if _begin_recording(client, settings, cmd, run):
                 recording = True
             continue
@@ -1204,16 +1218,19 @@ def _serve(client: backoffice.Client, settings: config.Settings, cmd: list, *, w
            polls=None, audio_file: str = "", real_time: bool = False,
            send_live: bool = False, takes_runs: bool = False,
            summary_every: float = runs.SUMMARY_EVERY_S, own_trend: bool = False,
-           sample_every: float | None = None) -> int:
-    """Ask for work until stopped (_rounds). With takes_runs and sample_every (0.9.1;
-    `run` gives runs.SAMPLE_EVERY_S) a thread of its own reads each recording test's
-    live file that often for the test's own trend (runs.Sampler), for as long as this
-    runs, so a round held up never costs the trend its readings."""
-    sampler = runs.Sampler(sample_every).start() if takes_runs and sample_every else None
+           sample_every: float | None = None, supervise: bool | None = None,
+           stations_later: bool = False, hold_starts: bool = False) -> int:
+    """Ask for work until stopped (_rounds). With supervise (by default, takes_runs) and
+    sample_every (0.9.1; `run` gives runs.SAMPLE_EVERY_S) a thread of its own reads each
+    recording test's live file that often for the test's own trend (runs.Sampler), for as
+    long as this runs, so a round held up never costs the trend its readings."""
+    supervise = takes_runs if supervise is None else supervise
+    sampler = runs.Sampler(sample_every).start() if supervise and sample_every else None
     try:
         return _rounds(client, settings, cmd, wait=wait, polls=polls, audio_file=audio_file,
                        real_time=real_time, send_live=send_live, takes_runs=takes_runs,
-                       summary_every=summary_every, own_trend=own_trend)
+                       summary_every=summary_every, own_trend=own_trend, supervise=supervise,
+                       stations_later=stations_later, hold_starts=hold_starts)
     finally:
         if sampler is not None:
             sampler.stop()
@@ -1222,17 +1239,32 @@ def _serve(client: backoffice.Client, settings: config.Settings, cmd: list, *, w
 def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, wait: float,
             polls=None, audio_file: str = "", real_time: bool = False,
             send_live: bool = False, takes_runs: bool = False,
-            summary_every: float = runs.SUMMARY_EVERY_S, own_trend: bool = False) -> int:
+            summary_every: float = runs.SUMMARY_EVERY_S, own_trend: bool = False,
+            supervise: bool | None = None, stations_later: bool = False,
+            hold_starts: bool = False) -> int:
     """Ask for work until stopped. `polls` bounds how often it asks (tests). With
-    takes_runs (the server's hello said it takes Power Reserve Tests) it says so
-    in each claim, starts a run without waiting for it, and watches every run on
-    each round, including those a stopped bridge left running."""
+    takes_runs (the server took this bench's stations) it says in each claim that it runs
+    Power Reserve Tests, and starts a run without waiting for it. With supervise (by
+    default, takes_runs; `run` gives the server's hello) it watches every run on this
+    computer on each round, including those a stopped bridge left running.
+
+    Since 0.9.4 the two are apart. Before, a stations report that failed once at the start
+    (a server in trouble for a moment, two stands on one microphone, a station the server
+    would not take) turned the tests off AND the watching of the ones already recording for
+    the whole session: no summaries, no Stop or Abandon, no result posted, and the computer
+    no longer kept awake, until a person started the bridge again. Now the tests here are
+    watched whatever became of the report; with stations_later (the server could not take
+    them now) they are sent again every STATIONS_RETRY_S on a round the server answers, and
+    the tests come on once it takes them; with hold_starts (two stations on one microphone
+    now) no recorder is started after a first read (_supervise)."""
+    supervise = takes_runs if supervise is None else supervise
     takes = {"own_trend": own_trend}     # the server's word, kept up to date by _supervise
     asked, troubles, resend_at, refused_token = 0, 0, 0.0, 0
     # 0.8.6: what a bridge before this one held, and the question to the server of which
     # tests it has open on this bench, asked at the start and after every trouble.
-    reconcile_due, reconcile_at = takes_runs, 0.0
-    if takes_runs:
+    reconcile_due, reconcile_at = supervise, 0.0
+    stations_at = time.monotonic() + STATIONS_RETRY_S if stations_later else None
+    if supervise:
         _load_held()
         _load_handed(settings)
     while polls is None or asked < polls:
@@ -1241,12 +1273,13 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
             if time.monotonic() >= resend_at:
                 resend_at = time.monotonic() + RESEND_EVERY_S
                 _send_waiting(client)
-            if takes_runs:
-                _supervise(client, settings, every=summary_every, takes=takes, cmd=cmd)
+            if supervise:
+                _supervise(client, settings, every=summary_every, takes=takes, cmd=cmd,
+                           start_recorders=not hold_starts)
             answer = client.claim(position=settings.position, seconds=settings.seconds,
                                   runs=takes_runs)
         except backoffice.Unreachable as exc:
-            reconcile_due = takes_runs
+            reconcile_due = supervise
             if troubles == 0:
                 say(f"{_stamp()} {exc} Still trying.")
                 log.warning("run: server unreachable")
@@ -1254,7 +1287,7 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
             troubles += 1
             continue
         except backoffice.ServerError as exc:
-            reconcile_due = takes_runs
+            reconcile_due = supervise
             still = " Still trying."
             if exc.status == 401:
                 # A revoked token stays refused, and then waiting changes nothing. But a server
@@ -1280,11 +1313,12 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
         wait = _poll_wait(answer, wait)
         request = answer.get("request")
         if isinstance(request, dict):
-            if takes_runs:
+            if supervise:
                 # Learn first how every run this computer records stands: with one
                 # job at a time a new one means the shop ended them; with several at
                 # once (0.6.0, the shop's setting) they go on beside the new one.
-                _supervise(client, settings, every=summary_every, force=True, takes=takes, cmd=cmd)
+                _supervise(client, settings, every=summary_every, force=True, takes=takes, cmd=cmd,
+                           start_recorders=not hold_starts)
             if request.get("kind") == "power_reserve":
                 _note_handed(request)
                 _start_run(client, settings, cmd, request, audio_file=audio_file)
@@ -1292,12 +1326,22 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
                 _do_request(client, settings, cmd, request, audio_file=audio_file,
                             real_time=real_time, send_live=send_live)
             _prune(settings)
-            if takes_runs:
+            if supervise:
                 runs.prune(settings)
         if reconcile_due and time.monotonic() >= reconcile_at:
             reconcile_due = not _reconcile(client, settings)
             if reconcile_due:       # the hello did not answer: asked again, not every round
                 reconcile_at = time.monotonic() + RECONCILE_RETRY_S
+        if stations_at is not None and time.monotonic() >= stations_at:
+            # 0.9.4: the stations the server could not take when `run` started, sent again on a
+            # round it answered. Taken, the tests come on from the next claim; refused for good,
+            # they stay off for this session; not taken now, they go again later.
+            sent = _send_stations(client, settings, again=True)
+            if sent == STATIONS_LATER:
+                stations_at = time.monotonic() + STATIONS_RETRY_S
+            else:
+                stations_at = None
+                takes_runs = sent == STATIONS_ON
         if isinstance(request, dict):
             continue             # ask again at once: the next request may be waiting
         _pause(wait)
@@ -1349,50 +1393,89 @@ def cmd_run(args) -> int:
         log.info("run: started, bench %r", settings.bench_name)
         say(f"bench-bridge {__version__}: '{settings.bench_name}' is ready for Read from Bench "
             f"({settings.seconds} seconds, {settings.position}).")
-        takes_runs = (_report_stations(client, settings, cmd) if hello.get("power_reserve") is True
-                      else False)
+        # 0.9.4: the tests on this computer are watched whenever the server takes tests, whatever
+        # became of the stations report; before, a report that failed once left them unwatched.
+        supervise = hello.get("power_reserve") is True
+        stations = _report_stations(client, settings, cmd) if supervise else STATIONS_OFF
+        if supervise:
+            left = runs.active(settings)
+            if left:
+                say(f"Watching {len(left)} Power Reserve Test(s) started before; their results are sent "
+                    "when each one ends.")
+            runs.prune(settings)
         say("Leave this window open. Close it, or press Ctrl+C, to stop.")
         try:
             return _serve(client, settings, cmd, wait=_poll_wait(hello), polls=args.polls,
                           audio_file=args.file or "", real_time=bool(args.file and args.real_time),
-                          send_live=hello.get("live") is True, takes_runs=takes_runs,
+                          send_live=hello.get("live") is True, takes_runs=stations == STATIONS_ON,
                           summary_every=_summary_every(hello),
                           own_trend=hello.get("run_trend") is True,
-                          sample_every=runs.SAMPLE_EVERY_S)
+                          sample_every=runs.SAMPLE_EVERY_S, supervise=supervise,
+                          stations_later=stations == STATIONS_LATER,
+                          hold_starts=stations == STATIONS_SHARED)
         finally:
             log.info("run: stopped")
 
 
-def _report_stations(client: backoffice.Client, settings: config.Settings, cmd=None) -> bool:
-    """Tell the server this bench's stations, so staff can start a Power Reserve
-    Test on one. Returns whether runs are on: a server that refuses the stations
-    leaves this bench to Read from Bench alone, and says why; so do two stations
-    that are on one microphone now (0.6.1, microphone_trouble), which are not
-    reported at all."""
+def _report_stations(client: backoffice.Client, settings: config.Settings, cmd=None) -> str:
+    """Tell the server this bench's stations when `run` starts, so staff can start a Power
+    Reserve Test on one, and say how that went: STATIONS_ON, the tests are on; STATIONS_SHARED,
+    two stations are on one microphone now (0.6.1, microphone_trouble), which are not reported
+    at all; STATIONS_OFF, the server refused them for good, which leaves this bench to Read
+    from Bench alone; or (0.9.4) STATIONS_LATER, the server could not take them now (no
+    answer, a server in trouble, a rate limit), so they are sent again every STATIONS_RETRY_S
+    and the tests come on once it does. Before 0.9.4 that one was off for the whole session
+    too. Whichever it is, the tests this computer already runs are watched (_rounds)."""
     stations = config.stations_of(settings)
     trouble = microphone_trouble(cmd, stations) if cmd is not None else ""
     if trouble:
         log.warning("run: two stations on one microphone; stations not reported")
-        say(f"Power Reserve Tests are off for now: {trouble}")
-        return False
+        say(f"Power Reserve Tests are off for now: {trouble} Tests already recording on this "
+            "computer are still watched; one whose first read has ended starts recording once each "
+            "stand has its own microphone and the bridge is started again.")
+        return STATIONS_SHARED
+    return _send_stations(client, settings)
+
+
+def _send_stations(client: backoffice.Client, settings: config.Settings, *, again: bool = False) -> str:
+    """Send the stations (each a key, a name and a position; the microphone stays on this
+    computer) and say what became of it: STATIONS_ON, STATIONS_LATER or STATIONS_OFF, as for
+    _report_stations. `again` (0.9.4): sent again on a later round, which says nothing more
+    while the server still cannot take them, and says when they are on."""
+    stations = config.stations_of(settings)
     try:
         client.stations(stations, runs_at_once=True)
     except (backoffice.Unreachable, backoffice.ServerError) as exc:
         words = _explain(exc) if isinstance(exc, backoffice.ServerError) else str(exc)
-        log.warning("run: stations not reported")
-        say(f"Power Reserve Tests are off for now: the stations could not be reported ({words}).")
-        return False
+        if isinstance(exc, backoffice.Unreachable) or _temporary(exc):
+            if not again:
+                log.warning("run: stations not reported; sent again every %d s", int(STATIONS_RETRY_S))
+                say(f"Power Reserve Tests are off for now: the stations could not be reported ({words}). "
+                    f"They are sent again every {_every_words(STATIONS_RETRY_S)}, and tests already "
+                    "recording on this computer are still watched.")
+            return STATIONS_LATER
+        log.warning("run: stations refused, status %s", exc.status)
+        say(f"{_stamp() + ' ' if again else ''}Power Reserve Tests are off for now: the stations "
+            f"could not be reported ({words}). Tests already recording on this computer are still "
+            "watched.")
+        return STATIONS_OFF
     names = ", ".join(f"{s['name']} ({s['position']})" for s in stations)
-    say(f"Power Reserve Tests on: {names}. Runs are kept in {config.runs_dir(settings)}.")
+    if again:
+        log.info("run: stations reported again; tests on")
+    say(f"{_stamp() + ' ' if again else ''}Power Reserve Tests on: {names}. Runs are kept in "
+        f"{config.runs_dir(settings)}.")
     if len(stations) > 1:
         say("More than one job at a time on this bench is the shop's setting, in the back "
             "office; until it is on, the bench takes one job at a time.")
-    left = runs.active(settings)
-    if left:
-        say(f"Watching {len(left)} Power Reserve Test(s) started before; their results are sent "
-            "when each one ends.")
-    runs.prune(settings)
-    return True
+    return STATIONS_ON
+
+
+def _every_words(seconds: float) -> str:
+    """60 -> "minute", 120 -> "2 minutes", 30 -> "30 seconds", for the console."""
+    if seconds >= 60 and seconds % 60 == 0:
+        minutes = int(seconds // 60)
+        return "minute" if minutes == 1 else f"{minutes} minutes"
+    return f"{seconds:g} seconds"
 
 
 def _startup_dir() -> Path:
