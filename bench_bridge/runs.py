@@ -67,7 +67,8 @@ with less than 30 GB free where runs are kept, since an 80 hour run can write
 27.6 GB of sound. A run's folder, with its sound, is deleted keep_run_days after
 its result was posted; the result stays on the shop's server. Since 0.9.3 a run
 whose result the server refused for good is kept until a person deletes it: its
-folders hold the only copy of the test.
+folders hold the only copy of the test. Since 0.9.4 `bench-bridge resend` sends such a
+result again once the cause is put right (resent): taken, the run is a posted one.
 
 Each run's own folder is a clean Timegrapher session folder (FOLDER), outside
 Timegrapher's library. The bridge's files sit beside it, in FOLDER.bridge:
@@ -516,6 +517,18 @@ def finish(run: Run, state: str, *, result_refused: bool = False) -> None:
     _forget_trend(run.id)                 # 0.9.1: not read again, and not held in memory
     if not keep(run):
         _ended[run.id] = (run.state, run.ended_at, run.result_refused)
+
+
+def resent(run: Run) -> bool:
+    """A run whose refused result the server took when it was sent again (0.9.4, `bench-bridge
+    resend`): from now it is a posted run like any other. It is no longer listed as kept, and its
+    folders go keep_run_days after this moment (prune), since that is when its result reached the
+    server. Says whether the state was kept; if not, it is still listed as kept, and the next
+    resend is answered that the server has it already."""
+    run.state = "posted"
+    run.result_refused = False
+    run.ended_at = datetime.now(timezone.utc).isoformat()
+    return keep(run)
 
 
 def retry_ending(run: Run) -> bool:

@@ -61,10 +61,12 @@ What these hold:
     microphone, and `stations remove` takes a name; a latest figure the server would
     not keep is left out of a summary; and a run whose result the server refused is
     kept until a person deletes it;
-  * since 0.9.4, `run` watches the tests already recording here whatever became of its
-    stations report, sends again stations the server could not take when it started
-    (the tests come on once it does), and starts no recorder after a first read while
-    two stands share a microphone.
+  * since 0.9.4, `bench-bridge resend` sends such a result again once the cause is put
+    right (taken, the run is a posted one; refused again, or not sent, it stays kept;
+    `run` never sends one again by itself); and `run` watches the tests already
+    recording here whatever became of its stations report, sends again stations the
+    server could not take when it started (the tests come on once it does), and starts
+    no recorder after a first read while two stands share a microphone.
 """
 
 import json
@@ -75,7 +77,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import support
-from bench_bridge import backoffice, cli, config, live, runs
+from bench_bridge import backoffice, cli, config, live, outbox, runs
 
 
 def _first_read(argv) -> bool:
@@ -1373,6 +1375,117 @@ class TestPrune(PowerReserveCase):
         self.assertTrue(runs.retry_ending(again))
         kept = self.states()[run.id]
         self.assertEqual((kept.state, kept.result_refused), ("failed", True))
+
+
+class TestSendingARefusedResultAgain(PowerReserveCase):
+    """0.9.4: a test whose result the server refused was kept on this computer (0.9.3), but
+    nothing could send its result again once the cause was put right (an update of the
+    bridge, or of the server): its hours were only here. `bench-bridge resend` now sends it,
+    read afresh from what the recorder printed; taken (or already there), the run is a posted
+    one, kept keep_run_days from then; refused again, or not sent, it stays kept as it was.
+    `run` never sends one again by itself."""
+
+    def refused_run(self):
+        os.environ["FAKE_TG_PR_S"] = "1"
+        self.server.status_for_result = 422
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.server.failed))
+        self.assertIn(code, (0, 130), text)
+        self.assertEqual(self.server.failed, [(support.RUN_ID, "result_refused")])
+        state = self.states()[support.RUN_ID]
+        self.assertEqual((state.state, state.result_refused), ("failed", True))
+        return state, text
+
+    def test_resend_sends_a_refused_result_again_once_the_server_takes_it(self):
+        state, text = self.refused_run()
+        self.assertIn("Once the cause is put right, send the result again with: bench-bridge resend", text)
+        code, out = self.bench.run("status")
+        self.assertIn(f"Kept         {state.label}: its result was not accepted by the server.", out)
+        self.assertIn("send the result again with: bench-bridge resend", out)
+        self.server.status_for_result = None                      # the cause put right, weeks later
+        state.ended_at = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        runs.save(state)
+        runs.prune(config.load_settings())
+        self.assertTrue(Path(state.folder).is_dir())               # still kept: refused
+        reading = {"reading_key": "take-" + "1" * 32, "position": "DU", "seconds": 80,
+                   "measured_at": "2026-11-13T15:00:00+00:00"}
+        outbox.put(reading)                                       # a reading still waiting too
+        calls = self.server.result_calls
+        code, out = self.bench.run("resend")
+        self.assertEqual(code, cli.EXIT_OK, out)
+        self.assertIn(f"Sending the Power Reserve result of {state.label} again...", out)
+        self.assertIn("Stored: the test is in the back office.", out)
+        self.assertEqual(self.server.result_calls, calls + 1)
+        posted = self.server.results[support.RUN_ID]
+        self.assertEqual((posted["schema"], posted["ending"], posted["position"]),
+                         ("power-reserve/1", "stopped", "CU"))
+        self.assertEqual(list(self.server.readings), [reading["reading_key"]])   # one command, both
+        again = self.states()[support.RUN_ID]
+        self.assertEqual((again.state, again.result_refused), ("posted", False))
+        self.assertGreater(datetime.fromisoformat(again.ended_at),
+                           datetime.now(timezone.utc) - timedelta(minutes=1))
+        code, out = self.bench.run("status")
+        self.assertNotIn("its result was not accepted", out)
+        # A posted run now: kept keep_run_days from the moment it was taken, then pruned.
+        runs.prune(config.load_settings())
+        self.assertTrue(Path(again.folder).is_dir())
+        again.ended_at = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+        runs.save(again)
+        runs.prune(config.load_settings())
+        self.assertFalse(Path(again.folder).exists())
+        code, out = self.bench.run("resend")
+        self.assertIn("Nothing is waiting to be sent.", out)
+
+    def test_a_result_the_server_still_refuses_stays_kept_and_says_why(self):
+        state, _ = self.refused_run()
+        code, out = self.bench.run("resend")                     # the cause not put right yet
+        self.assertEqual(code, cli.EXIT_FAILED, out)
+        self.assertIn("The server still did not accept it: The server is unwell.", out)
+        self.assertIn(f"It stays in {state.folder} until you delete it.", out)
+        again = self.states()[support.RUN_ID]
+        self.assertEqual((again.state, again.result_refused, again.ended_at),
+                         ("failed", True, state.ended_at))
+        self.assertNotIn(support.RUN_ID, self.server.results)
+
+    def test_a_result_resent_while_the_server_cannot_take_it_now_stays_kept(self):
+        self.refused_run()
+        for answer in (503, 429):
+            self.server.status_for_result = answer
+            code, out = self.bench.run("resend")
+            self.assertEqual(code, cli.EXIT_KEPT, out)
+            self.assertIn("Send it again later with: bench-bridge resend", out)
+            self.assertTrue(self.states()[support.RUN_ID].result_refused)
+
+    def test_a_result_the_server_already_has_is_marked_posted(self):
+        # A resend whose answer was lost: the server has it, and says so.
+        self.refused_run()
+        self.server.status_for_result = None
+        self.server.results[support.RUN_ID] = {"schema": "power-reserve/1"}
+        code, out = self.bench.run("resend")
+        self.assertEqual(code, cli.EXIT_OK, out)
+        self.assertIn("Already stored (it was sent before)", out)
+        self.assertEqual(self.states()[support.RUN_ID].state, "posted")
+
+    def test_a_refused_run_whose_result_is_gone_says_so_and_stays_kept(self):
+        state, _ = self.refused_run()
+        (state.bridge_dir / runs.RESULT_FILE).unlink()
+        self.server.status_for_result = None
+        calls = self.server.result_calls
+        code, out = self.bench.run("resend")
+        self.assertEqual(code, cli.EXIT_FAILED, out)
+        self.assertIn("There is no result to send: the recorder printed no document.", out)
+        self.assertEqual(self.server.result_calls, calls)          # nothing was sent
+        self.assertTrue(self.states()[support.RUN_ID].result_refused)
+
+    def test_run_never_sends_a_refused_result_again_by_itself(self):
+        self.refused_run()
+        self.server.status_for_result = None
+        calls = self.server.result_calls
+        cli._pause = lambda s: None
+        code, text = self.bench.run("run", "--polls", "4")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.server.result_calls, calls)
+        self.assertTrue(self.states()[support.RUN_ID].result_refused)
 
 
 class TestTheTestsHereAreWatchedWhateverTheStations(PowerReserveCase):

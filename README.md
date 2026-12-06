@@ -196,7 +196,11 @@ hours pass.
   how many; `record.json` keeps them. A result refused all the same is reported as
   `result_refused`, and the console says where the recording is. The server keeps nothing of
   that test, so its two folders are kept until you delete them, whatever `keep_run_days`
-  says, and `bench-bridge status` lists them.
+  says, and `bench-bridge status` lists them. Once the cause is put right (an update of the
+  bridge, or of the server), `bench-bridge resend` sends the result again, read afresh from
+  what the recorder printed. A server that takes it keeps the test, and its folders then go
+  `keep_run_days` after that, as for any posted result; refused again, it stays kept and the
+  console says why. `run` never sends such a result again by itself.
 - **A file held for a moment.** A run's files are read and replaced on every round, and
   another program (a virus scanner, a backup) can hold one for an instant. That is that
   round's trouble only: a state that could not be kept is kept on a later round, a finished
@@ -297,7 +301,7 @@ leave the rate with none. 50 seconds is the least that gives one.
 | `bench-bridge run` | Stay running, take the readings staff ask for and run the Power Reserve Tests they start |
 | `bench-bridge autostart on\|off\|status` | Start `run` when this Windows user signs in |
 | `bench-bridge read ORDER [WATCH]` | One reading of one watch, posted. `--seconds N` (20 to 120) and `--position DU\|DD\|CU\|CD\|CL\|CR` change one check; `--lift DEG` (10 to 90) gives the lift angle, which otherwise comes from the server's record of the watch, or is Timegrapher's 52 when it has none |
-| `bench-bridge resend` | Post any reading the server has not accepted yet |
+| `bench-bridge resend` | Post any reading the server has not accepted yet, and send again the result of a Power Reserve Test the server refused, once the cause is put right |
 | `bench-bridge selftest` | A synthetic recording through the whole chain. Posts nothing |
 | `bench-bridge clock` | Measure the microphone's clock (20 minutes, once) |
 | `bench-bridge stations [list\|add\|set\|check\|remove]` | This bench's stands and their microphones (see Stations above) |
@@ -321,7 +325,7 @@ Both are for trying the chain out with no microphone.
 | `%APPDATA%\bench-bridge\handed.json` | The Power Reserve Tests the server handed to this computer in the last 30 days, written the moment a claim's answer is read: the bridge never fails one of these itself |
 | `%APPDATA%\bench-bridge\runs_folders.json` | The folders this computer has kept runs in, so one it cannot see for a moment (a drive unplugged, a share offline) is "cannot tell", never "no tests here" |
 | `%LOCALAPPDATA%\bench-bridge\takes\` | Each take, with its sound, for 30 days. Sound never leaves this computer |
-| `%LOCALAPPDATA%\bench-bridge\runs\` (or `--runs-dir`) | Each Power Reserve run: Timegrapher's own folder with its sound, and beside it `NAME.bridge\` with the state file, what the recorder printed, its live file and the first read's own folder `first-read`. Deleted 14 days after the result is posted; one whose result the server refused, only by you |
+| `%LOCALAPPDATA%\bench-bridge\runs\` (or `--runs-dir`) | Each Power Reserve run: Timegrapher's own folder with its sound, and beside it `NAME.bridge\` with the state file, what the recorder printed, its live file and the first read's own folder `first-read`. Deleted 14 days after the result is posted; one whose result the server refused, only by you, or 14 days after `bench-bridge resend` gets its result taken |
 | `%LOCALAPPDATA%\bench-bridge\outbox\` | Readings not yet accepted by the server |
 | `%LOCALAPPDATA%\bench-bridge\refused\` | A reading the server will never accept, kept for a look |
 | `%LOCALAPPDATA%\bench-bridge\install_id` | This install's own id, sent with every call of `run`, so the server names as this computer's only the tests it took |
@@ -346,7 +350,7 @@ Nine calls, all started by the bridge, all with `Authorization: Bearer <token>`:
 | `POST /api/v1/bench/requests/{id}/fail` | `run` only: the reading could not be taken, or a Power Reserve run could not start or ended with no result, with one short code from a fixed list (never Timegrapher's own words) |
 | `POST /api/v1/bench/stations` | `run` only, when it starts, to a server that takes Power Reserve Tests: this bench's stations, each a key, a name and a position, and that it can run several recorders at once; sent again every minute while the server could not take them. Every claim then says it runs tests |
 | `POST /api/v1/bench/runs/{id}/summary` | `run` only, at the server's pace (`summary_every_s` in the hello) while a recorder runs: the latest reading and the trend: to a server that draws it, the run's own, the last 65 minutes (up to 260 points of four numbers, one a quarter minute) and the whole run (up to 330, one a quarter hour) with the seconds a point of each stands for; to any other, Timegrapher's own list (up to 300 points); and whether the run can be stopped early. The answer says when staff abandoned the run, or stopped it by hand |
-| `POST /api/v1/bench/runs/{id}/result` | `run` only, when a recorder ends: Timegrapher's power-reserve document, with the lift angle it used, its version and the beat rate. Safe to send again |
+| `POST /api/v1/bench/runs/{id}/result` | `run`, when a recorder ends: Timegrapher's power-reserve document, with the lift angle it used, its version and the beat rate; and `resend`, for a result the server refused. Safe to send again |
 
 Before each session it also reads the server's public `GET /api/health`, without the token,
 and refuses a server that is not the copy this bench was set up for. A figure Timegrapher did

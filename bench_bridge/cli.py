@@ -11,7 +11,8 @@
                             start `run` when this Windows user signs in
     bench-bridge read ORDER [WATCH]
                             take one timing reading of a watch and post it
-    bench-bridge resend     post any reading the server has not accepted yet
+    bench-bridge resend     post any reading the server has not accepted yet, and (0.9.4)
+                            send again a Power Reserve result it refused
     bench-bridge selftest   prove the chain with no microphone (a synthetic recording)
     bench-bridge clock      measure the microphone's clock once (20 minutes)
     bench-bridge stations [list|add|set|check|remove]
@@ -467,9 +468,14 @@ def cmd_read(args) -> int:
 
 
 def cmd_resend(args) -> int:
+    """Post every reading the outbox still holds, and (0.9.4) send again the result of every
+    Power Reserve Test whose result the server refused: kept on this computer since 0.9.3, with
+    nothing that could send it once its cause was put right (an update of the bridge, or of the
+    server). A refused result is only ever sent again by a person, here, never by `run`."""
     settings = config.load_settings().check()
     waiting = outbox.waiting()
-    if not waiting:
+    refused = [run for run in runs.load_all(settings) if run.result_refused]
+    if not waiting and not refused:
         say("Nothing is waiting to be sent.")
         return EXIT_OK
     client = backoffice.Client(settings.server, config.load_token())
@@ -478,7 +484,48 @@ def cmd_resend(args) -> int:
     for key, payload in waiting:
         say(f"Sending the reading of {payload.get('measured_at', 'an earlier check')}...")
         worst = max(worst, _post(client, payload))
+    for run in refused:
+        worst = max(worst, _resend_result(client, run))
     return worst
+
+
+def _resend_result(client: backoffice.Client, run) -> int:
+    """Send again the result of a Power Reserve Test the server refused (0.9.4), read afresh
+    from what the recorder printed, by this bridge's own rules. Taken (or already there: a send
+    whose answer was lost), the run is a posted one from now (runs.resent). Refused again, or
+    not sent at all, it stays kept as it was. Returns an exit code, as _post does."""
+    label = run.label or run.id
+    say(f"Sending the Power Reserve result of {label} again...")
+    kept = f"It stays in {run.folder} until you delete it."
+    try:
+        result = runs.result(run)
+    except runs.NotYet:
+        say("Its result cannot be read just now: another program has the file. Try again in a moment.")
+        return EXIT_KEPT
+    except runs.NoResult as exc:
+        log.warning("run %s: nothing to send again (%s)", run.id, exc)
+        say(f"There is no result to send: {exc}. {kept}")
+        return EXIT_FAILED
+    try:
+        answer = client.run_result(run.id, result)
+    except backoffice.Unreachable as exc:
+        say(f"{exc} {kept} Send it again later with: bench-bridge resend")
+        return EXIT_KEPT
+    except backoffice.ServerError as exc:
+        if _temporary(exc):
+            say(f"{_explain(exc)} {kept} Send it again later with: bench-bridge resend")
+            return EXIT_KEPT
+        log.warning("run %s: its result was refused again, status %s", run.id, exc.status)
+        say(f"The server still did not accept it: {_explain(exc)} {kept}")
+        return EXIT_FAILED
+    noted = runs.resent(run)
+    log.info("run %s: result posted on resend, created=%s", run.id, answer.get("created"))
+    say("Stored: the test is in the back office." if answer.get("created")
+        else "Already stored (it was sent before): the test is in the back office.")
+    if not noted:
+        say("This computer could not note it just now, so `bench-bridge status` still lists it; "
+            "send it again later and the server answers that it has it.")
+    return EXIT_OK
 
 
 # ─────────────────────────── run: Read from Bench ───────────────────────────
@@ -1162,14 +1209,17 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
                 # running for up to 92 hours while the bench took no other job. Since 0.9.1
                 # it is told why, so the card says the result was not accepted and where the
                 # recording still is (before, "failed": "The check failed on the bench computer.").
-                # Since 0.9.3 its folders are kept until a person deletes them (runs.prune).
+                # Since 0.9.3 its folders are kept until a person deletes them (runs.prune), and
+                # since 0.9.4 `bench-bridge resend` sends the result again once the cause is put
+                # right.
                 log.warning("run %s: result refused, status %s; its folders are %s and %s",
                             run.id, exc.status, run.folder, run.bridge_dir)
                 _fail_run(client, run.id, "result_refused")
                 runs.finish(run, "failed", result_refused=True)
                 say(f"{_stamp()} The server did not accept the Power Reserve result: {_explain(exc)} "
                     f"The recording and Timegrapher's result stay in {run.folder} until you delete "
-                    "it; bench-bridge status lists it.")
+                    "it; bench-bridge status lists it. Once the cause is put right, send the result "
+                    "again with: bench-bridge resend")
             continue
         runs.finish(run, "posted")
         log.info("run %s: result posted, created=%s", run.id, answer.get("created"))
@@ -1615,10 +1665,12 @@ def cmd_status(args) -> int:
         stop = "" if run.stop_file or run.first_reading else " (its Timegrapher cannot stop it early)"
         say(f"  Running      {run.label or run.id}: since {run.started_at[:16]} UTC, {state}{rate}{stop}")
     for run in runs.load_all(settings):
-        # 0.9.3: a test whose result the server refused is kept until a person deletes it.
+        # 0.9.3: a test whose result the server refused is kept until a person deletes it;
+        # 0.9.4: and `bench-bridge resend` sends its result again.
         if run.result_refused:
             say(f"  Kept         {run.label or run.id}: its result was not accepted by the server. "
-                f"The recording stays until you delete {run.folder} and {run.bridge_dir}")
+                f"The recording stays until you delete {run.folder} and {run.bridge_dir}. Once "
+                "the cause is put right, send the result again with: bench-bridge resend")
     if args.check:
         client = backoffice.Client(settings.server, config.load_token())
         _check_copy(client, settings)
@@ -1974,7 +2026,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --file, play the recording back at its real speed (testing)")
     p.set_defaults(run=cmd_read)
 
-    p = sub.add_parser("resend", help="post any reading the server has not accepted yet")
+    p = sub.add_parser("resend", help="post any reading the server has not accepted yet, and send "
+                                      "again a Power Reserve result it refused")
     p.set_defaults(run=cmd_resend)
 
     p = sub.add_parser("selftest", help="prove the chain with a synthetic recording; posts nothing")
