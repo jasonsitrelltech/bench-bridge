@@ -38,13 +38,16 @@ What it does:
   * Nothing is lost to a moment's trouble. A reading waits in an outbox until
     the server has it. A failure the server was not told of is kept in a file
     and sent again. A file another program holds for an instant is read again
-    on a later round. And the bridge asks the server which tests it has open on
+    on a later round. The bridge asks the server which tests it has open on
     this bench, and fails any this computer has no record of and was never
-    handed.
+    handed. And the tests recording here are watched whatever became of the
+    stations report when `run` started; stations the server could not take
+    then are sent again until it does.
   * A result's figures the server would not keep are left out, never moved to a
     bound, and a result refused all the same is reported as such, and kept on
-    this computer until a person deletes it. The running figures of the live
-    view and of a test's summary are held to the same bounds.
+    this computer until a person deletes it; `bench-bridge resend` sends it
+    again once the cause is put right. The running figures of the live view
+    and of a test's summary are held to the same bounds.
 
 It contains no Timegrapher code. Timegrapher is a separate program by another
 developer; the bridge starts it and reads its documented output.
@@ -56,7 +59,7 @@ later. `bench-bridge --version` prints the copyright line and the licence's
 short notice under the version.
 """
 
-__version__ = "0.9.3"
+__version__ = "0.9.4"
 
 # What `bench-bridge --version` prints under the version (0.9.2): the copyright line and
 # the short notice the GNU General Public License suggests for a program run in a
