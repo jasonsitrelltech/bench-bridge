@@ -137,6 +137,37 @@ class TestWhatTimegrapherDidNotGive(unittest.TestCase):
         self.assertNotIn("clock_source", out)
         self.assertIn("rate not corrected for the microphone's clock", reading.summary(out))
 
+    def test_on_open_timegrapher_1_2_no_watch_on_auto_has_no_beat_rate_either(self):
+        # session/5: where no watch is heard and no rate was set, the reading's beat rate is
+        # null (its #2566 and #2738: a rate guessed from noise is no rate heard), and no beats
+        # of a watch are counted. The reading goes with none; 1.1.0 named the rate read at.
+        document = report(watch_heard=False, rate_s_per_day=None, amplitude_deg=None,
+                          beat_error_ms=None, beat_error_unlock_ms=None, beat_error_source=None,
+                          confidence=None, beats=0, clean_fraction=0.0,
+                          caveats=[{"code": "no_watch", "reason": "scatter"}])
+        document.update(schema="timegrapher.session/5", bph=None)
+        document["readings"][0].update(bph=None, bph_set=None)
+        out = translate(document)
+        self.assertIs(out["watch_heard"], False)
+        for key in ("bph", "rate_s_per_day", "rate_se", "amplitude_deg", "beat_error_ms", "beat_error_source"):
+            self.assertNotIn(key, out)
+        self.assertEqual(reading.summary(out), "no regular beat heard")
+
+    def test_on_open_timegrapher_1_2_a_watch_heard_with_no_rate_keeps_what_it_gave(self):
+        # A watch off every standard rate on Auto gives no rate; 1.2 names the rate heard in
+        # its caveat and beside the reading (`bph_measured`), and the other figures stay.
+        document = report(rate_s_per_day=None, confidence={"rate": None, "amplitude": {"se": 3.1}},
+                          caveats=[{"code": "off_standard_rate", "bph_measured": 19012.0}])
+        document["readings"][0].update(bph_measured=19012.0, bph_measured_se=None)
+        out = translate(document)
+        self.assertTrue(out["watch_heard"])
+        self.assertNotIn("rate_s_per_day", out)
+        self.assertNotIn("rate_se", out)
+        self.assertEqual((out["amplitude_deg"], out["amplitude_se"], out["bph"]), (271.3, 3.1, 28800))
+        self.assertEqual(out["caveats"], ["off_standard_rate"])
+        self.assertNotIn("bph_measured", out)                  # what the server stores, only
+        self.assertEqual(reading.summary(out), "271 deg +/-3.1, beat error 0.3 ms")
+
     def test_a_missing_confidence_block_or_measurement_does_not_break_it(self):
         out = translate(report(confidence=None))
         self.assertEqual(out["rate_s_per_day"], 4.2)

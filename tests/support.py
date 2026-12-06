@@ -336,7 +336,8 @@ class Bench:
 
     KEYS = ("BENCH_BRIDGE_HOME", "BENCH_BRIDGE_DATA", "BENCH_BRIDGE_TIMEGRAPHER_CMD",
             "BENCH_BRIDGE_QUIET", "BENCH_BRIDGE_STARTUP_DIR", "FAKE_TG_SCENARIO", "FAKE_TG_SLOW_S",
-            "FAKE_TG_ARGV_LOG", "FAKE_TG_PR_S", "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH")
+            "FAKE_TG_ARGV_LOG", "FAKE_TG_PR_S", "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH",
+            "FAKE_TG_PR_ENDING", "FAKE_TG_HEARD_BPH")
 
     def __enter__(self):
         from bench_bridge import cli, timegrapher
@@ -355,7 +356,8 @@ class Bench:
         os.environ["BENCH_BRIDGE_TIMEGRAPHER_CMD"] = json.dumps(
             [sys.executable, str(TESTS / "fake_timegrapher.py")])
         for key in ("FAKE_TG_SCENARIO", "FAKE_TG_SLOW_S", "BENCH_BRIDGE_STARTUP_DIR", "FAKE_TG_PR_S",
-                    "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH"):
+                    "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH", "FAKE_TG_PR_ENDING",
+                    "FAKE_TG_HEARD_BPH"):
             os.environ.pop(key, None)
         timegrapher._CAN_STOP.clear()           # each test says which Timegrapher it has
         self.argv_log = root / "timegrapher-argv.jsonl"

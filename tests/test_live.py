@@ -138,6 +138,47 @@ class TestTheTranslation(unittest.TestCase):
         self.assertEqual(live.from_timegrapher({"schema": "timegrapher.live/1"}), {"strip": []})
 
 
+def reading_1_2(**over) -> dict:
+    """A live reading as Open Timegrapher 1.2.0 writes it: the fields of 1.1.0, and the beat
+    rate heard beside the rate (`bph_measured`, left out with no rate), `finding_beat` and
+    `fit_waiting` (#2731)."""
+    reading = dict(document()["reading"], bph_measured=28797.7, bph_measured_se=None,
+                   bph_set=None, finding_beat=False, fit_waiting=False)
+    reading.update(over)
+    return {key: value for key, value in reading.items() if value != "absent"}
+
+
+NO_FIGURES = dict(rate_s_per_day=None, amplitude_deg=None, amplitude_error_deg=None,
+                  beat_error_unlock_ms=None, beat_error_ms=None, beat_error_source=None,
+                  beat_error_unlock_error_ms=None, bph_measured="absent", bph_measured_se="absent")
+
+
+class TestOpenTimegrapher12(unittest.TestCase):
+    """Open Timegrapher 1.2.0 gives no figures where no watch was heard, on only a second or
+    two of beats, and at a beat rate the watch does not beat at (its #2566, #2738, #2720,
+    #2731, #2338, #2656, #2843): mid-take, where 1.1.0 gave a number. Its live document is
+    still `timegrapher.live/1`, with fields only added."""
+
+    def test_figures_that_go_blank_mid_take_are_sent_blank_never_the_last_ones(self):
+        figured = live.from_timegrapher(document(reading=reading_1_2()))
+        self.assertEqual((figured["rate_s_per_day"], figured["amplitude_deg"]), (-6.95, 261.6))
+        # A watch heard whose beats span too little for figures since a dropout: no figures,
+        # and the watch still heard.
+        waiting = live.from_timegrapher(document(reading=reading_1_2(fit_waiting=True, **NO_FIGURES),
+                                                 strip={"period_s": 0.125, "generation": 3, "beats": []}))
+        self.assertEqual(waiting, {"recorded_s": 24.0, "beats_heard": 184, "watch_heard": True,
+                                   "bph": 28800, "period_ms": 125.0, "strip": []})
+        # No regular beat, on Auto: 1.2 gives no rate either (#2738).
+        none = live.from_timegrapher(document(reading=reading_1_2(
+            watch_heard=False, finding_beat=True, bph=None, caveats=[{"code": "no_watch", "reason": "scatter"}],
+            **NO_FIGURES)))
+        self.assertEqual({key: none[key] for key in none if key != "strip"},
+                         {"recorded_s": 24.0, "beats_heard": 184, "watch_heard": False, "period_ms": 125.0})
+        # 1.2's own additions are never sent: numbers the bridge names, and nothing else.
+        for word in ("bph_measured", "fit_waiting", "finding_beat", "generation", "bph_set"):
+            self.assertNotIn(word, json.dumps([figured, waiting, none]))
+
+
 class TestReadingTheFile(unittest.TestCase):
     def setUp(self):
         import tempfile
@@ -259,6 +300,34 @@ class TestSendingItWhileListening(unittest.TestCase):
                     continue
                 self.assertTrue(isinstance(value, (int, float, bool)) or value in ("unlock", "drop"),
                                 (key, value))
+
+    def test_on_timegrapher_1_2_figures_that_go_blank_mid_take_go_blank_to_the_server(self):
+        # The stand-in's 1.2 "gaps": from second 30 of each minute, ten seconds of a watch
+        # heard with no figures (#2731), then ten of no regular beat. The stand-in records
+        # ten times faster than the clock, so 5.8 s of it reach past second 50.
+        import os
+        os.environ["FAKE_TG_VERSION"] = "1.2.0"
+        self.bench.scenario("gaps", slow_s=5.8)
+        code, text = self.run_once()
+        self.assertEqual(code, 0, text)
+        states = set()
+        for view in self.server.lives:
+            phase = view["recorded_s"] % 60
+            if view["recorded_s"] < 5 or min(abs(phase - edge) for edge in (0, 30, 40, 50, 60)) < 0.2:
+                continue                                  # recorded_s is rounded: not at an edge
+            figured = {"rate_s_per_day", "amplitude_deg", "beat_error_ms", "beat_error_source"} & set(view)
+            if 30 <= phase < 40:
+                states.add("waiting")
+                self.assertEqual((figured, view["watch_heard"]), (set(), True), view)
+            elif 40 <= phase < 50:
+                states.add("none")
+                self.assertEqual((figured, view["watch_heard"]), (set(), False), view)
+            else:
+                states.add("read")
+                self.assertEqual((view["rate_s_per_day"], view["amplitude_deg"]), (-6.95, 261.6), view)
+        self.assertEqual(states, {"read", "waiting", "none"})            # every kind was sent
+        self.assertEqual(len(self.server.readings), 1)                     # and the reading posted
+        self.assertEqual(self.server.failed, [])
 
     def test_a_read_by_hand_sends_no_live_view(self):
         code, text = self.bench.run("read", "3001", "1")

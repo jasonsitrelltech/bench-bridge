@@ -665,6 +665,79 @@ class TestARun(PowerReserveCase):
         self.assertEqual(self.states()[support.RUN_ID].state, "posted")
 
 
+FIGURES = {"rate_s_per_day", "amplitude_deg", "beat_error_ms", "beat_error_source"}
+HOUR_KEYS = {"hour", "span_s", "rate_s_per_day", "amplitude_deg", "beat_error_ms", "beat_error_source",
+             "read_s", "caveats"}
+
+
+class TestOnOpenTimegrapher12(PowerReserveCase):
+    """0.9.6: Open Timegrapher 1.2.0 prints `record/3`, and gives no figures where no watch was
+    heard, on a second or two of beats, and at a beat rate the watch does not beat at (its
+    #2566, #2738, #2720, #2731, #2338, #2656, #2843): nulls turn up mid-run in the latest
+    reading, the trend and the hours, where 1.1.0 gave a number. A run with them goes on and
+    posts its result, and a figure not given is sent as absent: never filled in, never
+    carried from an earlier reading."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["FAKE_TG_VERSION"] = "1.2.0"
+
+    def sent(self) -> list:
+        return [body["summary"] for rid, body in self.server.summaries
+                if rid == support.RUN_ID and body.get("summary")]
+
+    def test_figures_that_go_blank_mid_run_go_blank_and_the_run_posts_its_result(self):
+        # The stand-in's "gaps": from second 30 of each minute, ten seconds of a watch heard
+        # with no figures (#2731), then ten of no regular beat; 200 of its seconds in all.
+        os.environ["FAKE_TG_PR_S"] = "2"
+        os.environ["FAKE_TG_SLOW_S"] = "0.5"                # its first read, over half a second
+        os.environ["FAKE_TG_PR_ENDING"] = "stop_not_confirmed"
+        self.bench.scenario("gaps")
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        sent = self.sent()
+        self.assertTrue(sent, self.server.summaries)
+        for summary in sent:
+            at = summary.get("recorded_s", 0.0)
+            phase = at % 60
+            if at < 5 or min(abs(phase - edge) for edge in (0, 30, 40, 50, 60)) < 0.2:
+                continue                                    # recorded_s is rounded: not at an edge
+            if 30 <= phase < 50:                            # blank in the document: blank here
+                self.assertFalse(FIGURES & set(summary), summary)
+                self.assertIs(summary["watch_heard"], phase < 40, summary)
+            else:
+                self.assertEqual((summary["rate_s_per_day"], summary["amplitude_deg"]), (-6.95, 261.6), summary)
+        # The run's own trend: a quarter minute with no figures leaves no point (37.5, 97.5,
+        # 157.5), and every point there is is made of the figures Timegrapher gave, nothing else.
+        points = [point for summary in sent for point in summary.get("trend", [])]
+        self.assertIn(52.5, {point[0] for point in points})
+        self.assertFalse({37.5, 97.5, 157.5} & {point[0] for point in points}, points)
+        self.assertEqual({tuple(point[1:]) for point in points}, {(-6.95, 261.5, 0.79)})
+        result = self.server.results[support.RUN_ID]
+        self.assertEqual((result["ending"], result["bph"], result["software"]),
+                         ("stop_not_confirmed", 28800, "timegrapher 1.2.0 (fake000)"))
+        self.assertTrue(all(set(hour) == HOUR_KEYS for hour in result["hours"]), result["hours"])
+        self.assertEqual([(h["rate_s_per_day"], h["amplitude_deg"], h["beat_error_ms"]) for h in result["hours"]],
+                         [(-6.9, 261.5, 0.79), (None, None, 0.4), (None, None, None)])
+        self.assertEqual(result["hours"][2]["caveats"], ["no_watch"])
+        self.assertEqual((self.states()[support.RUN_ID].state, self.server.failed), ("posted", []))
+        self.assertIn("finished (ended early while the watch still ran; its run time is at least that", text)
+
+    def test_a_first_read_that_hears_no_watch_has_no_rate_at_all_and_records_nothing(self):
+        # 1.2's check where no watch is heard, on Auto: no beat rate, no beats of a watch (#2738).
+        os.environ["FAKE_TG_HEARS"] = "a-microphone-not-this-one"
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.server.failed))
+        self.assertEqual(self.server.failed, [(support.RUN_ID, "no_rate")])
+        printed = json.loads((self.states()[support.RUN_ID].bridge_dir / runs.FIRST_FILE).read_text("utf-8"))
+        self.assertEqual(printed["schema"], "timegrapher.record/3")
+        self.assertEqual({key: printed["check"][key] for key in ("watch_heard", "bph", "beats_found", "beats_expected")},
+                         {"watch_heard": False, "bph": None, "beats_found": 0, "beats_expected": None})
+        self.assertEqual(self.records(), [])
+        self.assertIn("heard no regular beat", text)
+
+
 class TestStopByHand(PowerReserveCase):
     """0.7.0: Stop test in the back office ends a run early and keeps its hours,
     through Timegrapher 1.1.0's own stop file (asked for by the shop: Timegrapher
@@ -1199,6 +1272,45 @@ class TestTranslations(unittest.TestCase):
         self.assertEqual((one["span_s"], one["rate_s_per_day"], one["amplitude_deg"], one["beat_error_ms"]),
                          (3600.0, None, None, 0.3))           # the first hour 1 given, its odd figures left out
         self.assertEqual(one["caveats"], ["lift_unknown", "beat_error_from_drop"])
+
+    def test_a_1_2_result_goes_whole_with_its_nulls_whatever_its_ending(self):
+        # 0.9.6: what Open Timegrapher 1.2.0 prints for a run held at a rate the watch did
+        # not beat at for its first hour (record/3: no regular beat, the rate set, no beats
+        # counted), its hours with their own beat rate and plus-or-minus. Every ending its
+        # documents name goes as written, and one it adds later goes too.
+        import copy
+        import tempfile
+        record = copy.deepcopy(self.RECORD)
+        record.update(schema="timegrapher.record/3", stopped_early=False,
+                      software={"name": "timegrapher", "version": "1.2.0", "git_hash": "44c99eb"},
+                      check={"from_s": 20.0, "to_s": 7200.0, "watch_heard": False, "bph": 28800,
+                             "bph_set": 28800, "bph_set_from": "standard", "beats_found": 0,
+                             "beats_expected": None, "rate_s_per_day": None, "amplitude_deg": None,
+                             "beat_error_ms": None})
+        record["power_reserve"]["hours"] = [
+            {"hour": 0, "span_s": 3600.0, "rate_s_per_day": None, "amplitude_deg": None, "beat_error_ms": None,
+             "beat_error_source": None, "read_s": 0.0, "bph": 28800,
+             "caveats": [{"code": "no_watch", "reason": "skips_places"}, {"code": "other_rate_heard", "heard": 21600}]},
+            {"hour": 1, "span_s": 1800.0, "rate_s_per_day": -3.5, "amplitude_deg": 250.0, "beat_error_ms": 0.4,
+             "beat_error_source": "unlock", "read_s": 1790.0, "bph": 28800, "rate_se": 0.3, "amplitude_se": 1.1,
+             "beat_error_se": 0.02, "caveats": []}]
+        with tempfile.TemporaryDirectory() as tmp:
+            for ending in ("stopped", "by_hand", "limit", "stop_not_confirmed", "recording_failed",
+                           "input_failed", "take_ended"):
+                record["power_reserve"]["ending"] = ending
+                result = runs.result(self._run(Path(tmp), json.dumps(record)))
+                with self.subTest(ending=ending):
+                    self.assertEqual((result["ending"], result["bph"], result["software"]),
+                                     (ending, 28800, "timegrapher 1.2.0 (44c99eb)"))
+                    self.assertEqual(result["hours"], [
+                        {"hour": 0, "span_s": 3600.0, "rate_s_per_day": None, "amplitude_deg": None,
+                         "beat_error_ms": None, "beat_error_source": None, "read_s": 0.0,
+                         "caveats": ["no_watch", "other_rate_heard"]},
+                        {"hour": 1, "span_s": 1800.0, "rate_s_per_day": -3.5, "amplitude_deg": 250.0,
+                         "beat_error_ms": 0.4, "beat_error_source": "unlock", "read_s": 1790.0, "caveats": []}])
+                    json.dumps(result, allow_nan=False)           # numbers, nulls and words only
+        for ending in ("stopped", "by_hand", "limit", "stop_not_confirmed", "recording_failed", "input_failed"):
+            self.assertNotEqual(cli.ending_words(ending), f"ended: {ending}")   # each said in words
 
     def test_an_ending_is_said_in_words_on_the_console(self):
         # 0.9.1: the console said Timegrapher's code ("finished (stopped, ran 41 h 12 min)").

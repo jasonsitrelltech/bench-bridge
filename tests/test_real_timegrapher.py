@@ -8,19 +8,25 @@ Timegrapher's published contract. This one runs the real command line, so a
 change in what Timegrapher prints shows up here as a red test, not at the bench.
 
 It needs no microphone: Timegrapher writes a synthetic recording and its
-recorder reads that file. It is skipped when Timegrapher is not found. Point it
-at the program with TIMEGRAPHER_EXE, or put timegrapher on the PATH.
+recorder reads that file (and a recording of an empty stand is quiet hiss these
+tests write). It is skipped when Timegrapher is not found. Point it at the
+program with TIMEGRAPHER_EXE, or put timegrapher on the PATH. From 1.2.0 the
+program is Open Timegrapher; its command line is still `timegrapher`.
 """
 
+import array
 import json
 import os
+import random
+import sys
 import tempfile
 import time
 import unittest
+import wave
 from pathlib import Path
 
 import support  # noqa: F401
-from bench_bridge import live, reading, timegrapher
+from bench_bridge import live, reading, runs, timegrapher
 
 EXE = os.environ.get("TIMEGRAPHER_EXE") or timegrapher.find()
 
@@ -32,6 +38,19 @@ def _version(cmd) -> tuple:
         return tuple(int(p) for p in words[1].split(".")[:3])
     except (IndexError, ValueError):
         return (0, 0, 0)
+
+
+def _hiss(path: Path, seconds: int, rate: int = 48000) -> None:
+    """A recording of an empty stand: quiet random hiss and no watch, 16-bit mono."""
+    noise = random.Random(7)
+    samples = array.array("h", (int(noise.gauss(0.0, 120.0)) for _ in range(seconds * rate)))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(samples.tobytes())
 
 
 @unittest.skipUnless(EXE and Path(EXE).is_file(), "Timegrapher is not installed on this computer")
@@ -173,6 +192,33 @@ class TestTheRealProgram(unittest.TestCase):
         report = timegrapher.session(self.cmd, folder)
         self.assertEqual(len(report["readings"]), 1)
 
+    def test_an_empty_stand_is_no_regular_beat_and_a_first_read_of_it_gives_no_rate(self):
+        # A Power Reserve Test's first read of a stand with no watch records nothing (0.9.0).
+        # From 1.2.0 the check names no beat rate where no watch was heard on Auto, and counts
+        # no beats (#2738); before, it named the rate it read at.
+        root = Path(self._tmp.name)
+        wav = root / "empty-stand.wav"
+        _hiss(wav, 45)
+        folder = root / "empty-stand"
+        document = timegrapher.record(self.cmd, folder, position="DU", seconds=45, audio_file=str(wav))
+        check = document["check"]
+        self.assertIs(check["watch_heard"], False, check)
+        with self.assertRaises(runs.RunError) as raised:
+            runs.first_rate(document)
+        self.assertEqual(raised.exception.code, "no_rate")
+        if _version(self.cmd) >= (1, 2, 0):
+            self.assertEqual(document["schema"], "timegrapher.record/3")
+            self.assertEqual((check["bph"], check["beats_found"], check["beats_expected"]), (None, 0, None))
+        out = reading.from_timegrapher(
+            document, timegrapher.session(self.cmd, folder), work_order_id="o-1", watch_item_id="w-1",
+            reading_key="take-empty-stand", measured_at="2026-12-06T15:00:00+00:00", position="DU",
+            seconds=45)
+        self.assertIs(out["watch_heard"], False)
+        for key in ("rate_s_per_day", "amplitude_deg", "beat_error_ms", "beat_error_source"):
+            self.assertNotIn(key, out)
+        if _version(self.cmd) >= (1, 2, 0):
+            self.assertNotIn("bph", out)                          # a rate guessed from noise is none
+
 
 def _through_the_first_read(test, settings, cmd, run, summaries=None) -> int:
     """0.9.0: wait for a test's first read to end (a played-back recording runs in real
@@ -197,6 +243,17 @@ class TestARealPowerReserveTest(unittest.TestCase):
     real time ends while the "watch" still runs, so Timegrapher says by_hand.
     Since 0.9.0 the test's first read plays the same recording first, and the
     recorder is then given the rate that read found."""
+
+    def setUp(self):
+        # runs.start notes the runs folder in the bridge's settings folder (0.8.7). A test
+        # never writes into this computer's own: both of the bridge's folders are its own.
+        from unittest import mock
+        folders = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folders.cleanup)
+        own = mock.patch.dict(os.environ, {"BENCH_BRIDGE_HOME": str(Path(folders.name) / "home"),
+                                           "BENCH_BRIDGE_DATA": str(Path(folders.name) / "data")})
+        own.start()
+        self.addCleanup(own.stop)
 
     def test_a_played_back_run_ends_by_hand_and_translates_into_a_result(self):
         from bench_bridge import config, runs

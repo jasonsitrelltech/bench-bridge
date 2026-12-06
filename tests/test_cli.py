@@ -426,6 +426,26 @@ class TestSelftestAndStatus(CliCase):
         self.assertEqual(config.load_settings().timegrapher,
                          r"C:\Timegrapher 1.1.0\Command Line\timegrapher.exe")
 
+    def test_open_timegrapher_1_2_is_taken_by_what_its_version_says(self):
+        # 0.9.6. Timegrapher is Open Timegrapher from 1.2.0, unzipped into a folder of that
+        # name; its command line is still timegrapher.exe, and `--version` still says
+        # "timegrapher 1.2.0 (<commit>, built <date>)".
+        import os
+        from bench_bridge import timegrapher
+        self.bench.setup(self.server)
+        timegrapher._CAN_STOP.clear()
+        os.environ["FAKE_TG_VERSION"] = "1.2.0"
+        path = r"C:\Open Timegrapher 1.2.0\Command Line\timegrapher.exe"
+        code, text = self.bench.run("timegrapher", f'"{path}"')
+        self.assertEqual(code, 0, text)
+        self.assertIn("This bench now runs timegrapher 1.2.0 (fake000, built 2026-11-01), from "
+                      + path, text)
+        self.assertIn("can stop a Power Reserve Test early (Stop test).", text)
+        self.assertEqual(config.load_settings().timegrapher, path)
+        code, text = self.bench.run("timegrapher")
+        self.assertEqual(code, 0, text)
+        self.assertIn("timegrapher 1.2.0", text)
+
     def test_a_command_before_setup_says_to_run_setup(self):
         for argv in (("read", "3001"), ("resend",), ("clock",)):
             code, text = self.bench.run(*argv)
