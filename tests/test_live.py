@@ -178,6 +178,39 @@ class TestOpenTimegrapher12(unittest.TestCase):
         for word in ("bph_measured", "fit_waiting", "finding_beat", "generation", "bph_set"):
             self.assertNotIn(word, json.dumps([figured, waiting, none]))
 
+    def test_the_rate_timegrapher_names_as_heard_is_sent_where_the_rate_held_is_not_the_watchs(self):
+        # A Power Reserve Test holds its first read's rate. A 21,600 watch held at 28,800 is
+        # no regular beat at that rate, with no figures, and the rate heard named (#2656).
+        held_wrong = document(reading=reading_1_2(
+            watch_heard=False, bph=28800, bph_set=28800,
+            caveats=[{"code": "no_watch", "reason": "skips_places"},
+                     {"code": "set_rate_disagrees", "heard": 21600}], **NO_FIGURES))
+        view = live.from_timegrapher(held_wrong)
+        self.assertEqual((view["watch_heard"], view["bph"], view["bph_heard"]), (False, 28800, 21600))
+        for key in ("rate_s_per_day", "amplitude_deg", "beat_error_ms", "beat_error_source"):
+            self.assertNotIn(key, view)
+        self.assertEqual(live.summary_from_timegrapher(held_wrong)["bph_heard"], 21600)
+        # Read far from the rate held, the rate stays and the rate heard is named beside it.
+        far = live.from_timegrapher(document(reading=reading_1_2(
+            rate_s_per_day=-2174.0, bph_set=28800, caveats=[{"code": "set_rate_disagrees", "heard": 28075}])))
+        self.assertEqual((far["rate_s_per_day"], far["bph_heard"]), (-2174.0, 28075))
+        # Only that caveat names it: never the rate worked out from the rate, nor another
+        # caveat's rate, nor a rate the server would not keep.
+        for reading in (reading_1_2(),
+                        reading_1_2(caveats=[{"code": "off_standard_rate", "bph_measured": 19012.0}]),
+                        reading_1_2(caveats=[{"code": "other_rate_heard", "heard": 21600}]),
+                        reading_1_2(caveats=[{"code": "set_rate_disagrees"}]),
+                        reading_1_2(caveats=[{"code": "set_rate_disagrees", "heard": "21600"}]),
+                        reading_1_2(caveats=[{"code": "set_rate_disagrees", "heard": True}]),
+                        reading_1_2(caveats=[{"code": "set_rate_disagrees", "heard": 1800}]),
+                        reading_1_2(caveats=[{"code": "set_rate_disagrees", "heard": 150000}]),
+                        reading_1_2(caveats="set_rate_disagrees")):
+            with self.subTest(caveats=reading.get("caveats")):
+                self.assertNotIn("bph_heard", live.from_timegrapher(document(reading=reading)))
+        at_bound = live.from_timegrapher(document(reading=reading_1_2(
+            caveats=[{"code": "set_rate_disagrees", "heard": 144000.0}])))
+        self.assertEqual(at_bound["bph_heard"], 144000)
+
 
 class TestReadingTheFile(unittest.TestCase):
     def setUp(self):

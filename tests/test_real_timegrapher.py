@@ -219,6 +219,53 @@ class TestTheRealProgram(unittest.TestCase):
         if _version(self.cmd) >= (1, 2, 0):
             self.assertNotIn("bph", out)                          # a rate guessed from noise is none
 
+    def test_a_take_held_at_a_rate_the_watch_does_not_beat_at_names_the_rate_heard(self):
+        # 0.9.6. A Power Reserve Test holds its first read's beat rate (`--bph`). A 21,600
+        # watch held at 28,800: from 1.2.0 Timegrapher reads no rate at it and names the
+        # rate it hears (#2338, #2656, #2843), which the bridge sends as bph_heard. Played
+        # at its real speed, as a live file is kept.
+        root = Path(self._tmp.name)
+        wav = root / "21600.wav"
+        timegrapher._run(self.cmd, ["synth", str(wav), "--duration", "25", "--bph", "21600"], timeout=300,
+                         want_json=False)
+        folder = root / "held-wrong"
+        live_file = folder / "live.json"
+        views = []
+
+        def watch():
+            view = live.read(live_file)
+            if view is not None:
+                views.append(view)
+            return True
+
+        folder.mkdir(parents=True, exist_ok=True)
+        saved, timegrapher.WATCH_EVERY_S = timegrapher.WATCH_EVERY_S, 1.0
+        try:
+            document = timegrapher._run(
+                self.cmd, ["record", str(folder), "--position", "DU", "--seconds", "25", "--json", "--file",
+                           str(wav), "--live", str(live_file), "--bph", "28800"], timeout=300, watch=watch)
+        finally:
+            timegrapher.WATCH_EVERY_S = saved
+        last = live.read(live_file)
+        if last is not None:
+            views.append(last)
+        self.assertGreaterEqual(len(views), 5)
+        for view in views:
+            for key, value in view.items():
+                if key != "strip":
+                    self.assertTrue(isinstance(value, (int, float, bool)) or value in ("unlock", "drop"),
+                                    (key, value))
+        if _version(self.cmd) < (1, 2, 0):
+            return
+        named = [view for view in views if "bph_heard" in view]
+        self.assertIn(21600, {view["bph_heard"] for view in named}, views)
+        for view in named:
+            self.assertEqual(view["bph"], 28800, view)
+            self.assertNotIn("rate_s_per_day", view)
+        check = document["check"]
+        self.assertEqual((check["watch_heard"], check["bph"], check["beats_found"], check["beats_expected"]),
+                         (False, 28800, 0, None), check)
+
 
 def _through_the_first_read(test, settings, cmd, run, summaries=None) -> int:
     """0.9.0: wait for a test's first read to end (a played-back recording runs in real

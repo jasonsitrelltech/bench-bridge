@@ -724,6 +724,31 @@ class TestOnOpenTimegrapher12(PowerReserveCase):
         self.assertEqual((self.states()[support.RUN_ID].state, self.server.failed), ("posted", []))
         self.assertIn("finished (ended early while the watch still ran; its run time is at least that", text)
 
+    def test_a_run_held_at_a_rate_the_watch_does_not_beat_at_names_the_rate_heard_and_posts(self):
+        # Its first read found 28,800 and the watch beats at 21,600: held at 28,800, 1.2 hears
+        # no regular beat at it and gives no figures for the whole run, and names the rate it
+        # hears; the bridge sends that rate as bph_heard.
+        os.environ["FAKE_TG_PR_S"] = "1"
+        self.bench.scenario("wrong_rate")
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        (argv,) = self.records()
+        self.assertEqual(argv[argv.index("--bph") + 1], "28800")
+        heard = [summary for summary in self.sent() if "bph_heard" in summary]
+        self.assertTrue(heard, self.sent())
+        for summary in heard:
+            self.assertEqual((summary["bph_heard"], summary["bph"], summary["watch_heard"]), (21600, 28800, False))
+            self.assertFalse(FIGURES & set(summary), summary)
+            self.assertEqual((summary["trend"], summary.get("whole")), ([], []))   # nothing to draw: nothing made up
+        result = self.server.results[support.RUN_ID]
+        self.assertEqual((result["ending"], result["bph"]), ("stopped", 28800))   # the rate it was read at
+        (hour,) = result["hours"]
+        self.assertEqual((hour["rate_s_per_day"], hour["amplitude_deg"], hour["beat_error_ms"],
+                          hour["beat_error_source"], hour["caveats"]),
+                         (None, None, None, None, ["no_watch", "other_rate_heard"]))
+        self.assertEqual((self.states()[support.RUN_ID].state, self.server.failed), ("posted", []))
+
     def test_a_first_read_that_hears_no_watch_has_no_rate_at_all_and_records_nothing(self):
         # 1.2's check where no watch is heard, on Auto: no beat rate, no beats of a watch (#2738).
         os.environ["FAKE_TG_HEARS"] = "a-microphone-not-this-one"

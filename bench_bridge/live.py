@@ -12,12 +12,15 @@ second or two behind the watch.
 
 The server never reads Timegrapher's format: this module is the one place that
 does (reading.py is the other, for the finished reading). Source: Timegrapher
-v1.0.1, docs/reference/agent-interface.md, the `timegrapher.live/1` document.
+v1.0.1, docs/reference/agent-interface.md, the `timegrapher.live/1` document,
+which Open Timegrapher 1.2.0 still writes, with fields only added.
 
 What is sent is numbers only, and bounded:
 
     recorded_s, beats_heard, watch_heard
     rate_s_per_day, amplitude_deg, beat_error_ms, beat_error_source, bph
+    bph_heard          the beat rate the watch is heard at, where Timegrapher says it
+                       is not the rate the bench listens at (0.9.6, below)
     period_ms          the beat's period at the beat rate being listened for
     strip              the last 30 seconds of beats, each [time_s, lead_ms, side]:
                        lead_ms is how early the beat came against a clock at the
@@ -29,6 +32,23 @@ out (it gives none until enough beats are heard, and none when no regular beat
 is found), and only a finite number is a number. And since 0.9.3 a running figure
 outside what the shop's server keeps (FIGURE_BOUNDS) is left out too, never moved
 to the bound, as a finished result's are (runs.py).
+
+Open Timegrapher 1.2.0 gives no figures more often, mid-take and mid-run (its #2566,
+#2738, #2720 and #2731): where no watch is heard, on only a second or two of beats
+after a dropout (`fit_waiting`: a watch heard, `watch_heard` still true, and no
+figures), and at a beat rate the watch does not beat at (#2338, #2656, #2843). Each
+document is translated on its own, so such a reading is sent with no figures, never
+with the last ones (the server replaces the view or summary it had whole).
+
+The rate heard (0.9.6). A Power Reserve Test holds the beat rate its first read found
+(runs.py). Held at a rate the watch does not beat at, Timegrapher 1.2 reads no rate and
+no regular beat at it for the whole run, and names the rate it hears in the caveat
+`set_rate_disagrees` (`heard`, a whole bph). Its `bph_measured` is no help there: it is
+the rate heard worked out from the rate, and left out where there is none (only a lock
+on Auto off every standard rate gives one without, never a rate held). The caveat's
+rate goes as `bph_heard`, whether a watch was heard at the rate held or not, so the back
+office can say what the watch beats at. A server that does not know it drops it
+(unknown fields are ignored).
 
 The running figures are Timegrapher's own live reading: an average over its
 last 10 seconds, on the sound card's own clock. They are a view while the bench
@@ -61,6 +81,18 @@ def _figure(value, name: str, digits: int):
     figure = round(figure, digits)
     low, high = FIGURE_BOUNDS[name]
     return figure if low <= figure <= high else None
+
+
+def heard_rate(reading) -> int | None:
+    """The beat rate Timegrapher names as heard where it is not the rate listened at (0.9.6):
+    the `heard` of its caveat `set_rate_disagrees`, as a whole bph the server keeps, else None.
+    Only that caveat names it; nothing is worked out here."""
+    caveats = reading.get("caveats") if isinstance(reading, dict) else None
+    for caveat in caveats if isinstance(caveats, list) else []:
+        if isinstance(caveat, dict) and caveat.get("code") == "set_rate_disagrees":
+            heard = _figure(caveat.get("heard"), "bph", 0)
+            return None if heard is None else int(heard)
+    return None
 
 
 def from_timegrapher(document) -> dict | None:
@@ -98,6 +130,9 @@ def from_timegrapher(document) -> dict | None:
     bph = _figure(reading.get("bph"), "bph", 0)
     if bph is not None:
         out["bph"] = int(bph)
+    heard_at = heard_rate(reading)
+    if heard_at is not None:
+        out["bph_heard"] = heard_at
     period = number(strip.get("period_s"))
     if period is not None and period > 0:
         out["period_ms"] = round(period * 1000.0, _DECIMALS)
