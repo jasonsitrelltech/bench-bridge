@@ -237,11 +237,20 @@ def _measure(settings: config.Settings, cmd: list, folder: Path, *, position: st
     timegrapher._run); returning False stops the take. `live_file` is where
     Timegrapher keeps its latest readings meanwhile. `lift` is the movement's
     lift angle, or None for Timegrapher's default."""
+    device = "" if audio_file else settings.device
     timegrapher.record(cmd, folder, position=position, seconds=seconds,
-                       device="" if audio_file else settings.device, audio_file=audio_file,
-                       real_time=real_time, live_file=live_file, watch=watch, lift=lift)
+                       device=device, audio_file=audio_file,
+                       real_time=real_time, live_file=live_file, watch=watch, lift=lift,
+                       stand=_stand_on(settings, device))
     report = timegrapher.session(cmd, folder, watch=watch)
     return reading.from_timegrapher({}, report, position=position, seconds=seconds, **ids)
+
+
+def _stand_on(settings: config.Settings, device: str) -> str:
+    """The name of the stand on the microphone `device`, for words at the bench (0.9.7):
+    the bench's own microphone is the first stand's. "" when no stand is on it."""
+    return next((str(station.get("name") or "") for station in config.stations_of(settings)
+                 if str(station.get("device") or "") == device), "")
 
 
 @contextlib.contextmanager

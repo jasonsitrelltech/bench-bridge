@@ -217,12 +217,20 @@ class TestTheFirstRead(PowerReserveCase):
         settings.stations = [{"key": "stand-1", "name": "Stand 1", "device": device, "position": "DU"}]
         config.save_settings(settings.check())
 
+    def asked_after_the_first_read(self) -> list:
+        """The lists of microphones asked for after the test's first read; the bridge also
+        asks once when it starts, for its stations check."""
+        log = self.bench.timegrapher_runs()
+        first = next(index for index, argv in enumerate(log) if _first_read(argv))
+        return [argv for argv in log[first:] if argv[:1] == ["devices"]]
+
     def test_a_first_read_whose_microphone_is_gone_says_so_and_records_nothing(self):
         self.on_microphone("mic-gone")
         self.bench.scenario("fail")
         self.server.queue.append(support.a_run())
         code, text = self.run_until(lambda: bool(self.server.failed))
         self.assertEqual(self.server.failed, [(support.RUN_ID, "microphone_missing")])
+        self.assertEqual(len(self.asked_after_the_first_read()), 1)
         self.assertEqual(self.records(), [])
         self.assertEqual(self.states()[support.RUN_ID].state, "failed")
         self.assertIn("Timegrapher does not see Stand 1's microphone on this computer, so the first "
@@ -235,6 +243,18 @@ class TestTheFirstRead(PowerReserveCase):
         self.server.queue.append(support.a_run())
         self.run_until(lambda: bool(self.server.failed))
         self.assertEqual(self.server.failed, [(support.RUN_ID, "timegrapher_failed")])
+
+    def test_a_played_back_first_read_that_fails_never_asks_for_the_microphones(self):
+        # `run --file` plays a recording in place of the microphones, so a first read that
+        # fails there is Timegrapher's error, never a microphone gone.
+        os.environ["FAKE_TG_DEVICES"] = "none"
+        self.on_microphone("mic-gone")
+        self.bench.scenario("fail")
+        self.server.queue.append(support.a_run())
+        self.run_until(lambda: bool(self.server.failed), 600, "--file", str(self.bench.root / "take.wav"))
+        self.assertEqual(self.server.failed, [(support.RUN_ID, "timegrapher_failed")])
+        self.assertIn("--file", self.first_reads()[0])
+        self.assertEqual(self.asked_after_the_first_read(), [])
 
     def test_a_first_read_with_no_list_of_microphones_keeps_timegrapher_failed(self):
         os.environ["FAKE_TG_DEVICES"] = "fail"
@@ -1036,6 +1056,16 @@ class TestTheStationsCommand(PowerReserveCase):
             self.assertEqual(code, cli.EXIT_USAGE, text)
             self.assertIn(words, text)
         self.assertEqual([s["key"] for s in self.stations()], ["stand-1"])
+
+    def test_a_microphone_is_taken_when_timegrapher_cannot_list_them(self):
+        # With no list to look in nobody can tell whether it is there, so add and set take
+        # it as given.
+        os.environ["FAKE_TG_DEVICES"] = "fail"
+        code, text = self.bench.run("stations", "add", "Stand 2", "--device", "mic-nine")
+        self.assertEqual(code, 0, text)
+        code, text = self.bench.run("stations", "set", "stand-2", "--device", "mic-ten")
+        self.assertEqual(code, 0, text)
+        self.assertEqual([s["device"] for s in self.stations()][1:], ["mic-ten"])
 
     def test_a_microphone_already_in_use_or_unknown_is_refused(self):
         for device, words in (("mic-default", "already"), ("mic-nine", "sees no microphone")):

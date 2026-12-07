@@ -168,12 +168,13 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
   seconds and nothing is stored.
 - **A microphone that is not there** (0.9.7): when Timegrapher stops with an error and its list
   of microphones no longer holds the stand's, an empty list included, the server is told
-  `microphone_missing` rather than `timegrapher_failed`, and the console says to check that it
-  is plugged in, in the USB port it was set up on. A USB microphone in another port can be a
+  `microphone_missing` rather than `timegrapher_failed`, and the console names the stand and
+  says to check that its microphone is plugged in, in the USB port it was set up on. A USB microphone in another port can be a
   new microphone to Windows, with a new id: put it back, or set the stand on it again
   (`bench-bridge stations set`). A stand on the default input is missing only when Timegrapher
   lists no input at all, and when the list cannot be had nobody can tell, so the failure stays
-  `timegrapher_failed`.
+  `timegrapher_failed`. Only an error asks: a take that runs out of time stays `timed_out`, and
+  a recording played in place of the microphone (`--file`) never asks.
 - **If the server cannot be reached** the bridge says so once and keeps trying. A reading
   taken meanwhile is kept and sent by itself when the server answers again. The same holds
   for a redirect, and for a 404 page that is not the server's own (its host's, while the

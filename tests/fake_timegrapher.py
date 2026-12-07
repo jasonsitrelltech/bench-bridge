@@ -44,8 +44,9 @@ JSON list per line), so a test can see exactly what Timegrapher was started with
 
 FAKE_TG_DEVICES (0.9.7) is what `devices` answers: unset, its two microphones
 (mic-default, the default, and mic-two); "none", a list with no input at all, as
-when a bench's only microphone is unplugged; "fail", an error and no list. A take
-that stops with an error (fail) whose microphone is then not listed is missing.
+when a bench's only microphone is unplugged; "fail", an error and no list; "odd", a
+document whose devices are not a list. A take that stops with an error (fail) whose
+microphone is then not listed is missing.
 
 FAKE_TG_BPH (0.9.0, default 28800) is the beat rate a take that hears the watch
 reports in its `check`, as Auto finds it. A Power Reserve run given `--bph N` holds
@@ -404,11 +405,15 @@ def main(argv) -> int:
 
     if command == "devices":
         # FAKE_TG_DEVICES (0.9.7): "none", a list with no input at all (the only microphone
-        # unplugged); "fail", the list cannot be had. Unset, the two stand-ins.
+        # unplugged); "fail", the list cannot be had; "odd", devices that are not a list.
+        # Unset, the two stand-ins.
         devices = os.environ.get("FAKE_TG_DEVICES", "")
         if devices == "fail":
             sys.stderr.write("error: the sound system could not be asked (stand-in)\n")
             return 1
+        if devices == "odd":
+            _print({"schema": "timegrapher.devices/1", "software": SOFTWARE, "devices": "stand-in: not a list"})
+            return 0
         _print({"schema": "timegrapher.devices/1", "software": SOFTWARE, "devices": [] if devices == "none" else [
             {"id": "mic-default", "name": "Stand-in Microphone", "is_default": True},
             {"id": "mic-two", "name": "Stand-in Microphone", "is_default": False}]})

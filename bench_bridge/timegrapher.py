@@ -237,10 +237,17 @@ def microphone_missing(cmd: list, device: str = "") -> bool:
     return not listed(device, mics) if device else not mics
 
 
-def missing_words(device: str = "") -> str:
+def missing_words(device: str = "", stand: str = "") -> str:
     """What the person at the bench is told when a take's microphone is missing: what was
-    seen, then what to do."""
-    which = f"the microphone {device}" if device else "any microphone"
+    seen, then what to do. The stand by its name where the caller knows it, since a Windows
+    id means nothing at the bench, else the microphone's id; a stand on the default input is
+    missing only when no input is listed at all, so it says that."""
+    if not device:
+        which = "any microphone"
+    elif stand:
+        which = f"{stand}'s microphone"
+    else:
+        which = f"the microphone {device}"
     return (f"Timegrapher does not see {which} on this computer. Check that it is plugged in, "
             "in the USB port it was set up on, then try again. In another port it can count as "
             "a new microphone: set the stand on it again (`bench-bridge stations set`).")
@@ -248,7 +255,7 @@ def missing_words(device: str = "") -> str:
 
 def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str = "",
            audio_file: str = "", real_time: bool = False, live_file=None, watch=None,
-           lift=None, quiet: bool = False) -> dict:
+           lift=None, quiet: bool = False, stand: str = "") -> dict:
     """Record one take into `folder` and return the recorder's document. With
     audio_file the recorder reads a recording in place of the microphone; with
     real_time as well it plays that recording back at its real speed (Timegrapher
@@ -261,7 +268,10 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
     instead (the lift_unknown condition). With quiet, Timegrapher's progress is
     not shown (0.6.1: `bench-bridge stations` listens to several microphones at
     once, and their progress lines would only tangle). A take that stops with an error
-    while Timegrapher no longer lists its microphone raises `microphone_missing` (0.9.7)."""
+    while Timegrapher no longer lists its microphone raises `microphone_missing` (0.9.7),
+    naming `stand`, the stand's name, where the caller gives it. Only an error asks: a
+    microphone that is not there stops Timegrapher at once, never by the clock, so a take
+    that ran out of time stays `timed_out`."""
     if position not in POSITIONS:
         raise TimegrapherError(f"position must be one of {', '.join(POSITIONS)}", "bad_request")
     if isinstance(seconds, bool) or not isinstance(seconds, int) \
@@ -288,7 +298,7 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
     except TimegrapherError as exc:
         # 0.9.7: stopped with an error because its microphone is not there, it says so.
         if exc.code == "timegrapher_failed" and not audio_file and microphone_missing(cmd, device):
-            raise TimegrapherError(missing_words(device), "microphone_missing") from None
+            raise TimegrapherError(missing_words(device, stand), "microphone_missing") from None
         raise
 
 

@@ -260,9 +260,14 @@ class TestWhenTheReadingCannotBeTaken(RunCase):
     # microphone says the microphone is missing, where before it said only that
     # Timegrapher stopped with an error.
     def listening_on(self, device):
+        """The bench's own microphone, and so the first stand's, as `stations set stand-1
+        --device` leaves them."""
         from bench_bridge import config
         settings = config.load_settings()
         settings.device = device
+        stations = config.stations_of(settings)
+        stations[0]["device"] = device
+        settings.stations = stations
         config.save_settings(settings.check())
 
     def devices_asked(self):
@@ -272,11 +277,20 @@ class TestWhenTheReadingCannotBeTaken(RunCase):
         self.listening_on("mic-gone")
         reason, text = self.reason_for("fail")
         self.assertEqual(reason, "microphone_missing")
-        self.assertIn("Timegrapher does not see the microphone mic-gone on this computer.", text)
+        # The stand by its name: a Windows id means nothing at the bench.
+        self.assertIn("Timegrapher does not see Stand 1's microphone on this computer.", text)
         self.assertIn("in the USB port it was set up on", text)
         self.assertIn("bench-bridge stations set", text)
         self.assertNotIn("Timegrapher stopped with an error", text)
         self.assertEqual(len(self.devices_asked()), 1)
+
+    def test_the_words_name_the_stand_else_the_microphone(self):
+        # The stand where the caller knows it; else the microphone's id (`stations check`
+        # listens by microphone); a stand on the default input misses every microphone.
+        words = timegrapher.missing_words
+        self.assertIn("does not see Stand 2's microphone on this computer.", words("mic-gone", "Stand 2"))
+        self.assertIn("does not see the microphone mic-gone on this computer.", words("mic-gone"))
+        self.assertIn("does not see any microphone on this computer.", words("", "Stand 1"))
 
     def test_an_empty_list_of_microphones_is_missing_too(self):
         # The bench's only microphone unplugged: Timegrapher answers, with no input at all.
@@ -298,6 +312,34 @@ class TestWhenTheReadingCannotBeTaken(RunCase):
         self.listening_on("mic-gone")
         self.assertEqual(self.reason_for("fail")[0], "timegrapher_failed")
         self.assertEqual(len(self.devices_asked()), 1)
+
+    def test_a_list_that_is_not_a_list_keeps_timegrapher_failed(self):
+        # Timegrapher answered, but not with a list: nobody can tell either.
+        import os
+        os.environ["FAKE_TG_DEVICES"] = "odd"
+        self.listening_on("mic-gone")
+        self.assertEqual(self.reason_for("fail")[0], "timegrapher_failed")
+        self.assertEqual(len(self.devices_asked()), 1)
+
+    def test_a_take_that_runs_out_of_time_stays_timed_out_and_asks_nothing(self):
+        # A microphone that is not there stops Timegrapher at once with an error, never by
+        # the clock: only timegrapher_failed asks for the microphones.
+        from unittest import mock
+        asked = []
+
+        def run(cmd, args, **_kw):
+            asked.append(args[0])
+            if args[0] == "record":
+                raise timegrapher.TimegrapherError("Timegrapher did not finish in time (record).",
+                                                   "timed_out")
+            return {"devices": []}
+
+        with mock.patch.object(timegrapher, "_run", run):
+            with self.assertRaises(timegrapher.TimegrapherError) as raised:
+                timegrapher.record(["timegrapher"], self.bench.root / "slow", position="DU",
+                                   seconds=80, device="mic-gone", quiet=True, stand="Stand 1")
+        self.assertEqual(raised.exception.code, "timed_out")
+        self.assertEqual(asked, ["record"])
 
     def test_the_default_input_with_inputs_listed_keeps_timegrapher_failed(self):
         # A station on the default input has no id to look for: any input will do.
