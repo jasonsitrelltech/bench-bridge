@@ -14,7 +14,7 @@ Open Timegrapher 1.2.0, whose command is still `timegrapher` and whose `--versio
 still starts with it):
 
     timegrapher --version
-    timegrapher devices --json
+    timegrapher devices --json                      (also after a take fails: 0.9.7)
     timegrapher record FOLDER --position P --seconds N --json [--device ID] [--file AUDIO]
                                                               [--live FILE] [--lift DEG]
     timegrapher session FOLDER --json        (the same FOLDER: see reading.py for why)
@@ -204,6 +204,48 @@ def devices(cmd: list) -> list:
     return [d for d in found if isinstance(d, dict)] if isinstance(found, list) else []
 
 
+MISSING_LOOK_S = 15     # a list of microphones comes back at once; a server fails a quiet check at 20 s
+
+
+def listed(device: str, found: list) -> bool:
+    """Whether the microphone `device` (its id from `timegrapher devices`) is among `found`,
+    the microphones Timegrapher sees now. The one rule (0.9.7) for `stations add` and
+    `set`, the stations check when `run` starts, and a take whose microphone has gone."""
+    return any(isinstance(mic, dict) and str(mic.get("id")) == device for mic in found)
+
+
+def microphone_missing(cmd: list, device: str = "") -> bool:
+    """Whether Timegrapher no longer sees the microphone a take listens to (0.9.7). Asked
+    only after a take has failed, so a stand whose microphone is gone is reported as such
+    (`microphone_missing`), not as Timegrapher stopping with an error: Open Timegrapher
+    1.2.0 stops at once with "no sound input matches" and leaves the microphone out of its
+    list. Missing when the list came back without the stand's microphone, an empty list
+    included (the bench's only microphone unplugged); a station on the default input
+    (`device` "") has no id to look for, so it is missing only when the list holds no
+    input at all. A USB microphone plugged into another port can be a new microphone to
+    Windows, with a new id, so it is missing too until it goes back or the stand is set on
+    it again. False when the list cannot be read: then nobody can tell, and the failure
+    stays as it was."""
+    try:
+        document = _run(cmd, ["devices", "--json"], timeout=MISSING_LOOK_S, quiet=True)
+    except TimegrapherError:
+        return False
+    found = document.get("devices")
+    if not isinstance(found, list):
+        return False
+    mics = [mic for mic in found if isinstance(mic, dict)]
+    return not listed(device, mics) if device else not mics
+
+
+def missing_words(device: str = "") -> str:
+    """What the person at the bench is told when a take's microphone is missing: what was
+    seen, then what to do."""
+    which = f"the microphone {device}" if device else "any microphone"
+    return (f"Timegrapher does not see {which} on this computer. Check that it is plugged in, "
+            "in the USB port it was set up on, then try again. In another port it can count as "
+            "a new microphone: set the stand on it again (`bench-bridge stations set`).")
+
+
 def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str = "",
            audio_file: str = "", real_time: bool = False, live_file=None, watch=None,
            lift=None, quiet: bool = False) -> dict:
@@ -218,7 +260,8 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
     it and its report says so; without, it uses its default of 52 and says that
     instead (the lift_unknown condition). With quiet, Timegrapher's progress is
     not shown (0.6.1: `bench-bridge stations` listens to several microphones at
-    once, and their progress lines would only tangle)."""
+    once, and their progress lines would only tangle). A take that stops with an error
+    while Timegrapher no longer lists its microphone raises `microphone_missing` (0.9.7)."""
     if position not in POSITIONS:
         raise TimegrapherError(f"position must be one of {', '.join(POSITIONS)}", "bad_request")
     if isinstance(seconds, bool) or not isinstance(seconds, int) \
@@ -240,7 +283,13 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
         args += ["--live", str(folder / "live.json")]
     if lift is not None:
         args += ["--lift", lift_words(lift)]
-    return _run(cmd, args, timeout=seconds + 180, watch=watch, quiet=quiet)
+    try:
+        return _run(cmd, args, timeout=seconds + 180, watch=watch, quiet=quiet)
+    except TimegrapherError as exc:
+        # 0.9.7: stopped with an error because its microphone is not there, it says so.
+        if exc.code == "timegrapher_failed" and not audio_file and microphone_missing(cmd, device):
+            raise TimegrapherError(missing_words(device), "microphone_missing") from None
+        raise
 
 
 def session(cmd: list, folder: Path, *, watch=None) -> dict:

@@ -1013,8 +1013,13 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
         except runs.RunError as exc:
             reason = exc.code
             log.warning("run %s: no recording after the first read, %s", run.id, exc.code)
-            advice = (" Check that the watch is wound and on the stand, and start the test again."
-                      if exc.code == "no_rate" else "")
+            advice = {"no_rate": " Check that the watch is wound and on the stand, and start the "
+                                 "test again.",
+                      # 0.9.7: the station's microphone is not there (runs.begin_recording).
+                      "microphone_missing": " Check that it is plugged in, in the USB port it "
+                                            "was set up on, and start the test again. In another "
+                                            "port it can count as a new microphone: set the stand "
+                                            "on it again (`bench-bridge stations set`)."}.get(exc.code, "")
             say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {exc} Nothing is recording.{advice}")
         except (timegrapher.TimegrapherError, OSError) as exc:
             reason = "timegrapher_missing"
@@ -1833,7 +1838,7 @@ def _pick_microphone(cmd: list, found: list, taken: set, stand: str) -> str:
 def _check_microphone(found: list, stations: list, index, device: str) -> None:
     """Refuse a microphone Timegrapher does not see, or one another stand has (a
     stand left on the default input is on the default microphone, by its id)."""
-    if found and device and device not in {str(mic.get("id")) for mic in found}:
+    if found and device and not timegrapher.listed(device, found):
         raise Stop(f"Timegrapher sees no microphone {device!r}. "
                    "`bench-bridge stations` lists the ones it sees.", EXIT_USAGE)
     default = _default_id(found)
@@ -1869,10 +1874,10 @@ def microphone_trouble(cmd, stations: list) -> str:
     found = _microphones(cmd)
     if not found or len(stations) < 2:
         return ""
-    default, ids, seen = _default_id(found), {str(mic.get("id")) for mic in found}, {}
+    default, seen = _default_id(found), {}
     for station in stations:
         device = station.get("device") or default
-        if device and device not in ids:
+        if device and not timegrapher.listed(device, found):
             say(f"{station['name']}'s microphone is not connected; a test started there fails "
                 "until it is.")
         if device and device in seen:

@@ -197,6 +197,21 @@ class TestTheRealProgram(unittest.TestCase):
         report = timegrapher.session(self.cmd, folder)
         self.assertEqual(len(report["readings"]), 1)
 
+    def test_a_take_on_a_microphone_that_is_not_there_says_it_is_missing(self):
+        # 0.9.7: a stand whose microphone is unplugged. Open Timegrapher 1.2.0 stops at once
+        # ("no sound input matches"), opening no microphone, so this needs none. Where this
+        # computer has no list of microphones to give, nobody can tell, and it stays as it was.
+        gone = "wasapi:{0.0.1.00000000}.{00000000-0000-4000-8000-000000000000}"
+        try:
+            answered = not timegrapher.listed(gone, timegrapher.devices(self.cmd))
+        except timegrapher.TimegrapherError:
+            answered = False
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            with self.assertRaises(timegrapher.TimegrapherError) as raised:
+                timegrapher.record(self.cmd, Path(tmp) / "gone", position="DU", seconds=20,
+                                   device=gone, quiet=True)
+        self.assertEqual(raised.exception.code, "microphone_missing" if answered else "timegrapher_failed")
+
     def test_an_empty_stand_is_no_regular_beat_and_a_first_read_of_it_gives_no_rate(self):
         # A Power Reserve Test's first read of a stand with no watch records nothing (0.9.0).
         # From 1.2.0 the check names no beat rate where no watch was heard on Auto, and counts

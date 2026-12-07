@@ -210,6 +210,40 @@ class TestTheFirstRead(PowerReserveCase):
         self.assertEqual(self.records(), [])
         self.assertEqual(self.states()[support.RUN_ID].state, "failed")
 
+    # 0.9.7: a first read that stops with an error while Timegrapher no longer lists the
+    # station's microphone says the microphone is missing.
+    def on_microphone(self, device):
+        settings = config.load_settings()
+        settings.stations = [{"key": "stand-1", "name": "Stand 1", "device": device, "position": "DU"}]
+        config.save_settings(settings.check())
+
+    def test_a_first_read_whose_microphone_is_gone_says_so_and_records_nothing(self):
+        self.on_microphone("mic-gone")
+        self.bench.scenario("fail")
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.server.failed))
+        self.assertEqual(self.server.failed, [(support.RUN_ID, "microphone_missing")])
+        self.assertEqual(self.records(), [])
+        self.assertEqual(self.states()[support.RUN_ID].state, "failed")
+        self.assertIn("Timegrapher does not see Stand 1's microphone on this computer, so the first "
+                      "read heard nothing. Nothing is recording.", text)
+        self.assertIn("in the USB port it was set up on, and start the test again", text)
+
+    def test_a_first_read_whose_microphone_is_listed_keeps_timegrapher_failed(self):
+        self.on_microphone("mic-two")
+        self.bench.scenario("fail")
+        self.server.queue.append(support.a_run())
+        self.run_until(lambda: bool(self.server.failed))
+        self.assertEqual(self.server.failed, [(support.RUN_ID, "timegrapher_failed")])
+
+    def test_a_first_read_with_no_list_of_microphones_keeps_timegrapher_failed(self):
+        os.environ["FAKE_TG_DEVICES"] = "fail"
+        self.on_microphone("mic-gone")
+        self.bench.scenario("fail")
+        self.server.queue.append(support.a_run())
+        self.run_until(lambda: bool(self.server.failed))
+        self.assertEqual(self.server.failed, [(support.RUN_ID, "timegrapher_failed")])
+
     def test_while_it_listens_its_latest_reading_is_sent_never_done_with_no_trend(self):
         self.bench.scenario("slow", slow_s=3)          # the first read takes 3 s of real time
         self.server.queue.append(support.a_run())

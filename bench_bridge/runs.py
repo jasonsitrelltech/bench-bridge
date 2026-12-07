@@ -629,11 +629,21 @@ def begin_recording(settings: config.Settings, cmd: list, run: Run) -> int:
     """Once a run's first read has ended (0.9.0): start its recorder at the beat rate
     the read found (`--bph`), which Timegrapher then holds for the whole run, and
     return that rate. Raises RunError when the read found none (`no_rate`, nothing is
-    recorded), when Timegrapher printed no document for it (`timegrapher_failed`), or
-    when the recorder's state could not be written (the recorder is then ended); and
+    recorded), when Timegrapher printed no document for it (`timegrapher_failed`, or since
+    0.9.7 `microphone_missing` when Timegrapher no longer lists the station's microphone),
+    or when the recorder's state could not be written (the recorder is then ended); and
     NotYet when the read's document is there but cannot be read this instant."""
-    rate = first_rate(_first_document(run))
     station = station_for(settings, run.station)
+    try:
+        document = _first_document(run)
+    except RunError as exc:
+        if (exc.code == "timegrapher_failed" and not run.audio_file and station is not None
+                and timegrapher.microphone_missing(cmd, station.get("device") or "")):
+            name = station.get("name") or run.station
+            raise RunError(f"Timegrapher does not see {name}'s microphone on this computer, so "
+                           "the first read heard nothing.", "microphone_missing") from None
+        raise
+    rate = first_rate(document)
     if station is None:
         raise RunError(f"This bench has no station {run.station!r} now.", "no_station")
     args = ["record", str(run.folder), "--position", run.position, "--power-reserve", "--json",

@@ -166,6 +166,14 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
   summary: the server drops a whole view or summary that holds one.
 - **Cancel:** when staff cancel a request the bridge stops listening within a couple of
   seconds and nothing is stored.
+- **A microphone that is not there** (0.9.7): when Timegrapher stops with an error and its list
+  of microphones no longer holds the stand's, an empty list included, the server is told
+  `microphone_missing` rather than `timegrapher_failed`, and the console says to check that it
+  is plugged in, in the USB port it was set up on. A USB microphone in another port can be a
+  new microphone to Windows, with a new id: put it back, or set the stand on it again
+  (`bench-bridge stations set`). A stand on the default input is missing only when Timegrapher
+  lists no input at all, and when the list cannot be had nobody can tell, so the failure stays
+  `timegrapher_failed`.
 - **If the server cannot be reached** the bridge says so once and keeps trying. A reading
   taken meanwhile is kept and sent by itself when the server answers again. The same holds
   for a redirect, and for a 404 page that is not the server's own (its host's, while the
@@ -278,8 +286,10 @@ hours pass.
   result was posted (`keep_run_days`); the result stays with the server. A run whose result
   the server refused is kept until you delete it.
 - **Why a run did not happen**, as the bridge tells the server: `disk_full` (too little
-  room), `no_station` (this computer has no such station), `recorder_ended` (the recorder
-  ended with no result), `bad_request` (a value outside the bridge's own bounds).
+  room), `no_station` (this computer has no such station), `microphone_missing` (0.9.7: the
+  first read stopped with an error and Timegrapher no longer lists the station's microphone),
+  `recorder_ended` (the recorder ended with no result), `bad_request` (a value outside the
+  bridge's own bounds).
 
 ### Stations: `bench-bridge stations`
 
@@ -416,8 +426,9 @@ its real speed and stops it, as a cancelled check is stopped, and another reads 
 of a real take as it grows; another plays a 40 second recording back as a Power Reserve run and
 reads its result; with Timegrapher 1.1.0 or later another stops a played-back run through its
 stop file and reads its by-hand result; one reads an empty stand (quiet hiss the test writes),
-which no first read may take a rate from; and one plays a 21,600 bph recording held at 28,800,
-which from 1.2.0 reads no rate and names the rate heard. `tests/test_run.py` holds `run`,
+which no first read may take a rate from; one plays a 21,600 bph recording held at 28,800,
+which from 1.2.0 reads no rate and names the rate heard; and one asks for a take on a microphone
+that is not there, which must say it is missing (it opens no microphone). `tests/test_run.py` holds `run`,
 `tests/test_live.py` the live view and `tests/test_power_reserve.py` the Power Reserve Tests.
 
 ## Licence

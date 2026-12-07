@@ -256,6 +256,81 @@ class TestWhenTheReadingCannotBeTaken(RunCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(self.server.failed, [(support.REQUEST_ID, "timegrapher_missing")])
 
+    # 0.9.7: a take that stops with an error while Timegrapher no longer lists its
+    # microphone says the microphone is missing, where before it said only that
+    # Timegrapher stopped with an error.
+    def listening_on(self, device):
+        from bench_bridge import config
+        settings = config.load_settings()
+        settings.device = device
+        config.save_settings(settings.check())
+
+    def devices_asked(self):
+        return [argv for argv in self.bench.timegrapher_runs() if argv[:1] == ["devices"]]
+
+    def test_a_microphone_timegrapher_no_longer_lists_is_reported_as_missing(self):
+        self.listening_on("mic-gone")
+        reason, text = self.reason_for("fail")
+        self.assertEqual(reason, "microphone_missing")
+        self.assertIn("Timegrapher does not see the microphone mic-gone on this computer.", text)
+        self.assertIn("in the USB port it was set up on", text)
+        self.assertIn("bench-bridge stations set", text)
+        self.assertNotIn("Timegrapher stopped with an error", text)
+        self.assertEqual(len(self.devices_asked()), 1)
+
+    def test_an_empty_list_of_microphones_is_missing_too(self):
+        # The bench's only microphone unplugged: Timegrapher answers, with no input at all.
+        import os
+        os.environ["FAKE_TG_DEVICES"] = "none"
+        self.listening_on("mic-default")
+        self.assertEqual(self.reason_for("fail")[0], "microphone_missing")
+
+    def test_a_microphone_still_listed_keeps_timegrapher_failed(self):
+        self.listening_on("mic-two")
+        reason, text = self.reason_for("fail")
+        self.assertEqual(reason, "timegrapher_failed")
+        self.assertIn("Timegrapher stopped with an error", text)
+
+    def test_a_list_that_cannot_be_had_keeps_timegrapher_failed(self):
+        # Nobody can tell whether the microphone is there, so nothing is said of it.
+        import os
+        os.environ["FAKE_TG_DEVICES"] = "fail"
+        self.listening_on("mic-gone")
+        self.assertEqual(self.reason_for("fail")[0], "timegrapher_failed")
+        self.assertEqual(len(self.devices_asked()), 1)
+
+    def test_the_default_input_with_inputs_listed_keeps_timegrapher_failed(self):
+        # A station on the default input has no id to look for: any input will do.
+        self.listening_on("")
+        self.assertEqual(self.reason_for("fail")[0], "timegrapher_failed")
+
+    def test_the_default_input_with_no_input_at_all_is_missing(self):
+        import os
+        os.environ["FAKE_TG_DEVICES"] = "none"
+        self.listening_on("")
+        reason, text = self.reason_for("fail")
+        self.assertEqual(reason, "microphone_missing")
+        self.assertIn("Timegrapher does not see any microphone on this computer.", text)
+
+    def test_a_played_back_recording_never_asks_for_the_microphones(self):
+        import os
+        self.bench.scenario("fail")
+        os.environ["FAKE_TG_DEVICES"] = "none"
+        cmd = json.loads(os.environ["BENCH_BRIDGE_TIMEGRAPHER_CMD"])
+        with self.assertRaises(timegrapher.TimegrapherError) as raised:
+            timegrapher.record(cmd, self.bench.root / "played", position="DU", seconds=80,
+                               audio_file=str(self.bench.root / "take.wav"), quiet=True)
+        self.assertEqual(raised.exception.code, "timegrapher_failed")
+        self.assertEqual(self.devices_asked(), [])
+
+    def test_a_take_that_reads_fine_never_asks_for_the_microphones(self):
+        self.listening_on("mic-gone")           # the stand-in records from any id
+        self.server.queue.append(support.a_request())
+        code, text = self.run_for()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.devices_asked(), [])
+
     def test_no_regular_beat_is_a_reading_not_a_failure(self):
         # Timegrapher heard no watch: that is a result the dialog shows, with no figures.
         self.bench.scenario("no_beat")

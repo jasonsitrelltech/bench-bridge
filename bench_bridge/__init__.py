@@ -43,6 +43,9 @@ What it does:
     handed. And the tests recording here are watched whatever became of the
     stations report when `run` started; stations the server could not take
     then are sent again until it does.
+  * A take whose microphone is not there (Timegrapher stopped with an error and
+    no longer lists it) is reported as `microphone_missing`, and the console says
+    to check that it is plugged in, in the USB port it was set up on.
   * A result's figures the server would not keep are left out, never moved to a
     bound, and a result refused all the same is reported as such, and kept on
     this computer until a person deletes it; `bench-bridge resend` sends it
@@ -59,7 +62,7 @@ later. `bench-bridge --version` prints the copyright line and the licence's
 short notice under the version.
 """
 
-__version__ = "0.9.6"
+__version__ = "0.9.7"
 
 # What `bench-bridge --version` prints under the version (0.9.2): the copyright line and
 # the short notice the GNU General Public License suggests for a program run in a
