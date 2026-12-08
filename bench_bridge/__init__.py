@@ -26,7 +26,9 @@ What it does:
     that read found (`record --bph`) for the whole run: on Auto, noise at the
     bench could make the recorder lock another rate and end the test while the
     watch ran (Timegrapher issue #2496). With Timegrapher 1.1.0 a test can be
-    stopped early through Timegrapher's own stop file, keeping the hours so far.
+    stopped early through Timegrapher's own stop file, keeping the hours so far;
+    the file is made only once the recorder records (0.9.8), as Timegrapher
+    refuses one that is already there when it starts.
   * It keeps each run's own trend (trend.py): the last hour as one point a
     quarter minute and the whole run as one a quarter hour, each the median of
     Timegrapher's readings, folded from the live file every half second. It is
@@ -62,7 +64,7 @@ later. `bench-bridge --version` prints the copyright line and the licence's
 short notice under the version.
 """
 
-__version__ = "0.9.7"
+__version__ = "0.9.8"
 
 # What `bench-bridge --version` prints under the version (0.9.2): the copyright line and
 # the short notice the GNU General Public License suggests for a program run in a

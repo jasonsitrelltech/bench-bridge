@@ -1183,6 +1183,13 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
                 _end_run(run, why, "ended from the shop's server. The sound stays on this computer.")
                 recording = any(runs.running(r) for r in runs.active(settings))
             elif answer.get("stop") is True and run.stop_file and not run.stop_asked_at:
+                # 0.9.8: not before the recorder records (runs.recording_begun). Timegrapher
+                # refuses a stop file that is already there when it starts, so one made in the
+                # moment after the recorder was started (a stop asked while the first read
+                # listened, on a busy computer) ended the test with no recording and no result.
+                # The server asks again with the next summary.
+                if not runs.recording_begun(run):
+                    continue
                 if runs.stop(run):
                     log.info("run %s: stopping by hand, as asked in the shop", run.id)
                     say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: stopping, as asked in the "

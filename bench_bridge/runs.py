@@ -383,6 +383,14 @@ def stoppable(run: Run, cmd) -> bool:
     return bool(run.stop_file)
 
 
+def recording_begun(run: Run) -> bool:
+    """Whether the run's recorder has begun recording (0.9.8): its live file is there.
+    Timegrapher writes it only once it records, after its own checks, and one of those
+    refuses a stop file that is already there ("is already there; remove it first"). So
+    the stop file waits for this (cli._supervise)."""
+    return (run.bridge_dir / LIVE_FILE).is_file()
+
+
 def stop(run: Run) -> bool:
     """Stop this run by hand and keep it (Stop test, 0.7.0): make the recorder's
     stop file, which Timegrapher answers as its app's Stop: the recording ends

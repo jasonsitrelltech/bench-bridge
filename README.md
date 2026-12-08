@@ -273,7 +273,10 @@ hours pass.
   summary, the bridge makes the file, and Timegrapher ends the recording "by hand", reads the
   hours so far and the bridge posts that result as for any other ending. The bridge reads
   `timegrapher record --help` once to know whether its Timegrapher can; with 1.0.1 a run
-  still ends by itself.
+  still ends by itself. Since 0.9.8 the bridge makes the file only once the recorder records
+  (its live file is there): Timegrapher refuses a stop file that is already there when it
+  starts, so one made just after the recorder was started, on a busy computer, ended the test
+  with no result. A stop asked before then waits for a later summary.
 - **Abandoning a test** in the back office ends a run with no result; the bridge ends the
   recorder at its next word and the sound stays on this computer.
 - **Keep the computer awake and on.** While a recorder runs the bridge asks Windows not to

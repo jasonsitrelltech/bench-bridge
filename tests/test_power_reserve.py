@@ -315,6 +315,27 @@ class TestTheFirstRead(PowerReserveCase):
         self.assertTrue(state.stop_asked_at)
         self.assertEqual(state.state, "posted")
 
+    def test_a_stop_asked_before_the_recorder_records_waits_until_it_does(self):
+        # 0.9.8: Timegrapher refuses a stop file that is already there when it
+        # starts. Made in the moment after the recorder was started, before its own check (a
+        # busy computer starts it slowly), the stop file ended the test with no recording and
+        # no result. The stop now waits until the recorder records: its live file is there.
+        os.environ["FAKE_TG_VERSION"] = "1.1.0"
+        os.environ["FAKE_TG_PR_S"] = "60"                # would run a minute: the stop ends it
+        os.environ["FAKE_TG_PR_START_S"] = "1.5"         # the recorder takes 1.5 s to begin
+        self.server.queue.append(support.a_run())
+
+        def ended():
+            if self.server.summaries:
+                self.server.stopped.add(support.RUN_ID)   # Stop test, asked from the start
+            return bool(self.server.results or self.server.failed)
+
+        code, text = self.run_until(ended)
+        self.assertIn(code, (0, 130), text)
+        self.assertEqual(self.server.failed, [], text)
+        self.assertEqual(self.server.results[support.RUN_ID]["ending"], "by_hand")
+        self.assertEqual(len(self.records()), 1)         # one recorder, and it recorded
+
     def test_the_first_reads_summary_is_never_done_and_folds_nothing_into_the_runs_trend(self):
         settings = config.load_settings()
         run = runs.Run(id=support.RUN_ID, reading_key=support.RUN_KEY, station="stand-1", position="DU",

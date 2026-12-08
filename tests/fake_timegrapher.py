@@ -325,6 +325,9 @@ def _power_reserve(folder: Path, args, scenario: str) -> int:
     if stop_file is not None and not CAN_STOP:
         sys.stderr.write("error: unexpected argument '--stop-file' found\n")
         return 2
+    # FAKE_TG_PR_START_S (0.9.8): how long the recorder takes before its own checks, as a
+    # busy computer's can; a stop file made meanwhile is there when it looks.
+    time.sleep(float(os.environ.get("FAKE_TG_PR_START_S", "0")))
     if stop_file is not None and Path(stop_file).exists():
         sys.stderr.write(f"error: the stop file {stop_file} is already there\n")
         return 2 if SHAPES_1_2 else 1
