@@ -265,7 +265,11 @@ class TestTheFirstRead(PowerReserveCase):
         self.assertEqual(self.server.failed, [(support.RUN_ID, "timegrapher_failed")])
 
     def test_while_it_listens_its_latest_reading_is_sent_never_done_with_no_trend(self):
-        self.bench.scenario("slow", slow_s=3)          # the first read takes 3 s of real time
+        # The first read takes 10 s of real time (0.9.8; 3 s before). The test ends at the
+        # first summary with figures while it listens, so this costs nothing; with 3 s a
+        # busy computer could send that summary only once the recorder ran, and the test
+        # waited out its polls. The first read still listening is ended at cleanup.
+        self.bench.scenario("slow", slow_s=10)
         self.server.queue.append(support.a_run())
 
         def heard_while_listening():
