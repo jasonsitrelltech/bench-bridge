@@ -41,6 +41,7 @@ recording_failed, input_failed, or any other code).
 
 FAKE_TG_ARGV_LOG, when set, names a file each run appends its arguments to (one
 JSON list per line), so a test can see exactly what Timegrapher was started with.
+Runs take turns at it (0.9.8), as two can start at once.
 
 FAKE_TG_DEVICES (0.9.7) is what `devices` answers: unset, its two microphones
 (mic-default, the default, and mic-two); "none", a list with no input at all, as
@@ -387,11 +388,40 @@ def _power_reserve(folder: Path, args, scenario: str) -> int:
     return 0
 
 
+def _log_run(path: str, argv) -> None:
+    """Append this run's arguments to the run log, one run at a time (0.9.8). Two runs can
+    start at once (a detached first read beside the bridge's own --version), and on Windows
+    an append is a seek and then a write, so two at once could write over each other: a
+    line lost, or part of one left that json.loads refuses. A lock file beside the log lets
+    one run in at a time, and the system frees it if a run is killed."""
+    with open(path + ".lock", "a+b") as lock:
+        lock.seek(0)                                  # every run locks the same first byte
+        if os.name == "nt":
+            import msvcrt
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except PermissionError:               # another run holds it
+                    time.sleep(0.001)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            with open(path, "a", encoding="utf-8") as log:
+                log.write(json.dumps(argv) + "\n")
+        finally:
+            lock.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
 def main(argv) -> int:
     scenario = os.environ.get("FAKE_TG_SCENARIO", "ok")
     if os.environ.get("FAKE_TG_ARGV_LOG"):
-        with open(os.environ["FAKE_TG_ARGV_LOG"], "a", encoding="utf-8") as log:
-            log.write(json.dumps(argv) + "\n")
+        _log_run(os.environ["FAKE_TG_ARGV_LOG"], argv)
     if argv[:1] == ["--version"]:
         print(f"timegrapher {VERSION} (fake000, built 2026-11-01)")
         return 0

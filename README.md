@@ -433,7 +433,8 @@ stop file and reads its by-hand result; one reads an empty stand (quiet hiss the
 which no first read may take a rate from; one plays a 21,600 bph recording held at 28,800,
 which from 1.2.0 reads no rate and names the rate heard; and one asks for a take on a microphone
 that is not there, which must say it is missing (it opens no microphone). `tests/test_run.py` holds `run`,
-`tests/test_live.py` the live view and `tests/test_power_reserve.py` the Power Reserve Tests.
+`tests/test_live.py` the live view, `tests/test_power_reserve.py` the Power Reserve Tests and
+`tests/test_stand_in.py` the stand-in's own promises to the other tests.
 
 ## Licence
 
